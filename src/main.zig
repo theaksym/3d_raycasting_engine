@@ -1,9 +1,15 @@
 const std = @import("std");
 const sdl = @import("sdl");
 const utils = @import("utils");
+const vector = @import("vector.zig");
+const environment = @import("environment.zig");
+const raycasting = @import("raycasting.zig");
 
 const Allocator = std.mem.Allocator;
 const Keycode = sdl.keycode.Keycode;
+const Vec3f = vector.Vec3f;
+const Vec3i = vector.Vec3i;
+const Block = environment.Block;
 
 const App = struct {
     running: bool = true,
@@ -15,6 +21,8 @@ const App = struct {
 
     render_buffer: utils.Buffer,
     input: Input,
+
+    map: std.AutoHashMap(Vec3i, Block),
 
     pub fn init(allocator: Allocator) !App {
         const init_flags = sdl.InitFlags{ .video = true };
@@ -36,6 +44,8 @@ const App = struct {
 
         const input = try Input.init(allocator);
 
+        const map = std.AutoHashMap(Vec3i, Block).init(allocator);
+
         return .{
             .init_flags = init_flags,
             .window = window,
@@ -43,6 +53,8 @@ const App = struct {
 
             .render_buffer = render_buffer,
             .input = input,
+
+            .map = map,
         };
     }
     pub fn deinit(self: *App, allocator: Allocator) void {
@@ -51,6 +63,8 @@ const App = struct {
         self.window.deinit();
         self.render_buffer.deinit(allocator);
         self.input.deinit(allocator);
+
+        self.map.deinit();
 
         sdl.quit(self.init_flags);
         sdl.shutdown();
