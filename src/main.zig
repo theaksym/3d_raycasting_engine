@@ -3,14 +3,18 @@ const sdl = @import("sdl");
 const utils = @import("utils");
 
 const Allocator = std.mem.Allocator;
+const Keycode = sdl.keycode.Keycode;
 
 const App = struct {
     running: bool = true,
 
     init_flags: sdl.InitFlags,
     window: sdl.video.Window,
+    fps_cap: sdl.extras.FramerateCapper(f32),
+    dt: f32 = 0,
 
     render_buffer: utils.Buffer,
+    input: Input,
 
     pub fn init(allocator: Allocator) !App {
         const init_flags = sdl.InitFlags{ .video = true };
@@ -19,6 +23,10 @@ const App = struct {
 
         const window = try sdl.video.Window.init("3d_raycasting_engine", 600, 600, .{});
 
+        try sdl.mouse.setWindowRelativeMode(window, true);
+
+        const fps_cap = sdl.extras.FramerateCapper(f32){ .mode = .{ .limited = 60 } };
+
         const size = try window.getSize();
         const width = size[0];
         const height = size[1];
@@ -26,16 +34,23 @@ const App = struct {
         const render_buffer = try utils.Buffer.init(allocator, width, height);
         render_buffer.fill(.{ 0, 0, 0, 255 });
 
+        const input = try Input.init(allocator);
+
         return .{
             .init_flags = init_flags,
             .window = window,
+            .fps_cap = fps_cap,
 
             .render_buffer = render_buffer,
+            .input = input,
         };
     }
     pub fn deinit(self: *App, allocator: Allocator) void {
+        sdl.mouse.setWindowRelativeMode(self.window, false) catch std.debug.print("cant disable relative mode !!!", .{});
+
         self.window.deinit();
         self.render_buffer.deinit(allocator);
+        self.input.deinit(allocator);
 
         sdl.quit(self.init_flags);
         sdl.shutdown();
@@ -45,11 +60,19 @@ const App = struct {
     }
     fn gameLoop(self: *App) void {
         while (self.running) {
+            self.dt = self.fps_cap.delay();
+
             self.handleEvents() catch
                 std.debug.print("cant handle events!!!!!!!", .{});
 
             self.display() catch
                 std.debug.print("cant display!!!", .{});
+
+            if (self.input.keyDown(.escape)) {
+                self.running = false;
+            }
+
+            self.input.endStep();
         }
     }
     fn handleEvents(self: *App) !void {
@@ -59,6 +82,8 @@ const App = struct {
                 .terminating => self.running = false,
                 else => {},
             }
+
+            self.input.step(event);
         }
     }
     fn display(self: *App) !void {
@@ -74,6 +99,74 @@ const App = struct {
         }
 
         try self.window.updateSurface();
+    }
+};
+const Input = struct {
+    old_keyboard_keys: []bool,
+    new_keyboard_keys: []bool,
+
+    old_mouse_pos: [2]f32 = .{ 0, 0 },
+    new_mouse_pos: [2]f32 = .{ 0, 0 },
+    mouse_delta: [2]f32 = .{ 0, 0 },
+
+    pub fn init(allocator: Allocator) !Input {
+        const len = @typeInfo(Keycode).@"enum".fields.len;
+
+        const old_keyboard_keys = try allocator.alloc(bool, len);
+        const new_keyboard_keys = try allocator.alloc(bool, len);
+
+        @memset(new_keyboard_keys[0..], false);
+        @memset(old_keyboard_keys[0..], false);
+
+        return .{
+            .old_keyboard_keys = old_keyboard_keys,
+            .new_keyboard_keys = new_keyboard_keys,
+        };
+    }
+    pub fn deinit(self: *Input, allocator: Allocator) void {
+        allocator.free(self.old_keyboard_keys);
+        allocator.free(self.new_keyboard_keys);
+    }
+    pub fn step(self: *Input, event: sdl.events.Event) void {
+        switch (event) {
+            .key_down => |key| {
+                const index = @intFromEnum(key.key.?);
+                self.new_keyboard_keys[index] = true;
+            },
+            .key_up => |key| {
+                const index = @intFromEnum(key.key.?);
+                self.new_keyboard_keys[index] = false;
+            },
+            .mouse_motion => |motion| {
+                self.new_mouse_pos[0] = motion.x;
+                self.new_mouse_pos[1] = motion.y;
+
+                self.mouse_delta[0] = motion.x_rel;
+                self.mouse_delta[1] = motion.y_rel;
+            },
+            else => {},
+        }
+    }
+    pub fn endStep(self: *Input) void {
+        @memcpy(self.old_keyboard_keys[0..], self.new_keyboard_keys[0..]);
+        self.old_mouse_pos = self.new_mouse_pos;
+        @memset(self.mouse_delta[0..], 0);
+    }
+    pub fn keyDown(self: *Input, key: Keycode) bool {
+        const index = @intFromEnum(key);
+        return self.new_keyboard_keys[index];
+    }
+    pub fn keyUp(self: *Input, key: Keycode) bool {
+        const index = @intFromEnum(key);
+        return !self.new_keyboard_keys[index];
+    }
+    pub fn keyPressed(self: *Input, key: Keycode) bool {
+        const index = @intFromEnum(key);
+        return self.new_keyboard_keys[index] and !self.old_keyboard_keys[index];
+    }
+    pub fn keyReleased(self: *Input, key: Keycode) bool {
+        const index = @intFromEnum(key);
+        return !self.new_keyboard_keys[index] and self.old_keyboard_keys[index];
     }
 };
 pub fn main() !void {
