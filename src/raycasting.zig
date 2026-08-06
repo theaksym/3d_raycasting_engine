@@ -94,25 +94,25 @@ pub fn cast_ray(ray: RayData, map: *std.AutoHashMap(vector.Vec3i, environment.Bl
     var dist_3d = blk: {
         const x = a: {
             if (dir[0] > 0) {
-                break :a (ray.origin[0] - @as(f32, @floatFromInt(cell[0]))) * step[0];
-            } else {
                 break :a (@as(f32, @floatFromInt(cell[0] + 1)) - ray.origin[0]) * step[0];
+            } else {
+                break :a (ray.origin[0] - @as(f32, @floatFromInt(cell[0]))) * step[0];
             }
         };
 
         const y = b: {
             if (dir[1] > 0) {
-                break :b (ray.origin[1] - @as(f32, @floatFromInt(cell[1]))) * step[1];
-            } else {
                 break :b (@as(f32, @floatFromInt(cell[1] + 1)) - ray.origin[1]) * step[1];
+            } else {
+                break :b (ray.origin[1] - @as(f32, @floatFromInt(cell[1]))) * step[1];
             }
         };
 
         const z = c: {
             if (dir[2] > 0) {
-                break :c (ray.origin[2] - @as(f32, @floatFromInt(cell[2]))) * step[2];
-            } else {
                 break :c (@as(f32, @floatFromInt(cell[2] + 1)) - ray.origin[2]) * step[2];
+            } else {
+                break :c (ray.origin[2] - @as(f32, @floatFromInt(cell[2]))) * step[2];
             }
         };
 
@@ -125,20 +125,29 @@ pub fn cast_ray(ray: RayData, map: *std.AutoHashMap(vector.Vec3i, environment.Bl
 
     while (dist < ray.max_dist) {
         if (dist_3d[0] < dist_3d[1]) {
-            cell[0] += dir[0];
-            dist = dist_3d[0];
-            dist_3d[0] += step[0];
-            side = 0;
-        } else if (dist_3d[1] < dist_3d[2]) {
-            cell[1] += dir[1];
-            dist = dist_3d[1];
-            dist_3d[1] += step[1];
-            side = 1;
+            if (dist_3d[0] < dist_3d[2]) {
+                cell[0] += dir[0];
+                dist = dist_3d[0];
+                dist_3d[0] += step[0];
+                side = 0;
+            } else {
+                cell[2] += dir[2];
+                dist = dist_3d[2];
+                dist_3d[2] += step[2];
+                side = 2;
+            }
         } else {
-            cell[2] += dir[2];
-            dist = dist_3d[2];
-            dist_3d[2] += step[2];
-            side = 2;
+            if (dist_3d[1] < dist_3d[2]) {
+                cell[1] += dir[1];
+                dist = dist_3d[1];
+                dist_3d[1] += step[1];
+                side = 1;
+            } else {
+                cell[2] += dir[2];
+                dist = dist_3d[2];
+                dist_3d[2] += step[2];
+                side = 2;
+            }
         }
 
         if (map.contains(cell)) {
