@@ -7,12 +7,16 @@ const raycasting = @import("raycasting.zig");
 
 const Allocator = std.mem.Allocator;
 const Keycode = sdl.keycode.Keycode;
+const Buffer = utils.Buffer;
+const Window = sdl.video.Window;
 const Vec3f = vector.Vec3f;
 const Vec2f = vector.Vec2f;
 const Vec3i = vector.Vec3i;
 const Vec2i = vector.Vec2i;
 const Block = environment.Block;
 const Map = environment.Map;
+const Texture = environment.Texture;
+const Textures = environment.Textures;
 
 const full_rot = std.math.pi * 2.0;
 const half_rot = full_rot / 2.0;
@@ -22,25 +26,26 @@ const App = struct {
     running: bool = true,
 
     init_flags: sdl.InitFlags,
-    window: sdl.video.Window,
+    window: Window,
     fps_cap: sdl.extras.FramerateCapper(f32),
     dt: f32 = 0,
     threads_rendered: u8 = 0,
     threads_displayed: u8 = 0,
 
-    render_buffer: utils.Buffer,
-    window_buffer: utils.Buffer,
+    render_buffer: Buffer,
+    window_buffer: Buffer,
     input: Input,
 
     camera: Camera,
     map: Map,
+    textures: Textures,
 
     pub fn init(allocator: Allocator) !App {
         const init_flags = sdl.InitFlags{ .video = true };
 
         try sdl.init(init_flags);
 
-        const window = try sdl.video.Window.init("3d_raycasting_engine", 600, 600, .{});
+        const window = try Window.init("3d_raycasting_engine", 600, 600, .{});
         const win_size = try window.getSize();
         const win_width = win_size[0];
         const win_height = win_size[1];
@@ -52,16 +57,17 @@ const App = struct {
 
         const fps_cap = sdl.extras.FramerateCapper(f32){ .mode = .{ .limited = 60 } };
 
-        const render_buffer = try utils.Buffer.init(allocator, 100, 100);
+        const render_buffer = try Buffer.init(allocator, 100, 100);
         render_buffer.fill(.{ 0, 0, 0, 255 });
 
-        const window_buffer = utils.Buffer.from(win_width, win_height, pixels);
+        const window_buffer = Buffer.from(win_width, win_height, pixels);
         window_buffer.fill(.{ 0, 0, 0, 255 });
 
         const input = try Input.init(allocator);
 
-        const camera = Camera.init(vector.zero, .{ 0, half_rot }, 0.5, 1.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
+        const camera = Camera.init(vector.zero, .{ 0, half_rot }, 1, 1.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
         const map = Map.empty;
+        const textures = Textures.empty;
 
         return .{
             .init_flags = init_flags,
@@ -74,6 +80,7 @@ const App = struct {
 
             .camera = camera,
             .map = map,
+            .textures = textures,
         };
     }
     pub fn deinit(self: *App, allocator: Allocator) void {
@@ -86,16 +93,30 @@ const App = struct {
 
         self.map.deinit(allocator);
 
+        for (self.textures.items) |texture| {
+            texture.deinit(allocator);
+        }
+
+        self.textures.deinit(allocator);
+
         sdl.quit(self.init_flags);
         sdl.shutdown();
     }
     pub fn start(self: *App, allocator: Allocator) !void {
         try self.setupMap(allocator);
+        try self.setupTextures(allocator);
         self.gameLoop();
     }
     fn setupMap(self: *App, allocator: Allocator) !void {
         try self.map.put(allocator, .{ 5, 0, 0 }, .init(0));
+        try self.map.put(allocator, .{ 4, 0, 0 }, .init(0));
+        try self.map.put(allocator, .{ 4, 0, 1 }, .init(0));
         try self.map.put(allocator, .{ 0, 0, 5 }, .init(0));
+    }
+    fn setupTextures(self: *App, allocator: Allocator) !void {
+        const dirt = try Texture.init("assets/grass_spritesheet.png", allocator);
+
+        try self.textures.append(allocator, dirt);
     }
     fn gameLoop(self: *App) void {
         while (self.running) {
@@ -143,7 +164,7 @@ const App = struct {
 
         const height = self.render_buffer.height;
 
-        const core_count = try std.Thread.getCpuCount();
+        const core_count = try std.Thread.getCpuCount() / 2;
 
         const core_stride = height / core_count;
 
@@ -177,8 +198,10 @@ const App = struct {
 
                 const ray = raycasting.RayData.init(ctx.camera.pos, dir, 10.0);
 
-                if (raycasting.cast_ray(ray, &ctx.map)) |_| {
-                    ctx.render_buffer.setColor(screen_x, screen_y, .{ 255, 0, 0, 255 });
+                if (raycasting.cast_ray(ray, &ctx.map)) |result| {
+                    const texture = &ctx.textures.items[result.block.texture_id];
+                    const color = texture.sample(result.tex_coord[0], result.tex_coord[1], result.side);
+                    ctx.render_buffer.setColor(screen_x, screen_y, color);
                 }
 
                 if (!ctx.running) {
@@ -195,7 +218,7 @@ const App = struct {
 
         const height = self.window_buffer.height;
 
-        const core_count = try std.Thread.getCpuCount();
+        const core_count = try std.Thread.getCpuCount() / 2;
 
         const core_stride = height / core_count;
 
