@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
-    const optimize = b.standardOptimizeOption(.{});
+    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseFast });
     const target = b.standardTargetOptions(.{});
 
     const exe = b.addExecutable(.{ .name = "3d_raycasting_engine", .root_module = b.createModule(.{

@@ -12,6 +12,7 @@ const Vec2f = vector.Vec2f;
 const Vec3i = vector.Vec3i;
 const Vec2i = vector.Vec2i;
 const Block = environment.Block;
+const Map = environment.Map;
 
 const full_rot = std.math.pi * 2.0;
 const half_rot = full_rot / 2.0;
@@ -24,12 +25,15 @@ const App = struct {
     window: sdl.video.Window,
     fps_cap: sdl.extras.FramerateCapper(f32),
     dt: f32 = 0,
+    threads_rendered: u8 = 0,
+    threads_displayed: u8 = 0,
 
     render_buffer: utils.Buffer,
+    window_buffer: utils.Buffer,
     input: Input,
 
     camera: Camera,
-    map: std.AutoHashMap(Vec3i, Block),
+    map: Map,
 
     pub fn init(allocator: Allocator) !App {
         const init_flags = sdl.InitFlags{ .video = true };
@@ -37,18 +41,27 @@ const App = struct {
         try sdl.init(init_flags);
 
         const window = try sdl.video.Window.init("3d_raycasting_engine", 600, 600, .{});
+        const win_size = try window.getSize();
+        const win_width = win_size[0];
+        const win_height = win_size[1];
+
+        const surface = try window.getSurface();
+        const pixels = surface.getPixels().?;
 
         try sdl.mouse.setWindowRelativeMode(window, true);
 
         const fps_cap = sdl.extras.FramerateCapper(f32){ .mode = .{ .limited = 60 } };
 
-        const render_buffer = try utils.Buffer.init(allocator, 25, 25);
+        const render_buffer = try utils.Buffer.init(allocator, 100, 100);
         render_buffer.fill(.{ 0, 0, 0, 255 });
+
+        const window_buffer = utils.Buffer.from(win_width, win_height, pixels);
+        window_buffer.fill(.{ 0, 0, 0, 255 });
 
         const input = try Input.init(allocator);
 
-        const camera = Camera.init(vector.zero, .{ 0, -half_rot }, 0.5, 0.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
-        const map = std.AutoHashMap(Vec3i, Block).init(allocator);
+        const camera = Camera.init(vector.zero, .{ 0, half_rot }, 0.5, 1.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
+        const map = Map.empty;
 
         return .{
             .init_flags = init_flags,
@@ -56,6 +69,7 @@ const App = struct {
             .fps_cap = fps_cap,
 
             .render_buffer = render_buffer,
+            .window_buffer = window_buffer,
             .input = input,
 
             .camera = camera,
@@ -70,37 +84,36 @@ const App = struct {
         self.render_buffer.deinit(allocator);
         self.input.deinit(allocator);
 
-        self.map.deinit();
+        self.map.deinit(allocator);
 
         sdl.quit(self.init_flags);
         sdl.shutdown();
     }
-    pub fn start(self: *App) !void {
-        const count = try std.Thread.getCpuCount();
-        std.debug.print("{}\n", .{count});
-
-        try self.setupMap();
+    pub fn start(self: *App, allocator: Allocator) !void {
+        try self.setupMap(allocator);
         self.gameLoop();
     }
-    fn setupMap(self: *App) !void {
-        try self.map.put(.{ 5, 0, 0 }, .init(0));
-        try self.map.put(.{ 0, 0, 5 }, .init(0));
+    fn setupMap(self: *App, allocator: Allocator) !void {
+        try self.map.put(allocator, .{ 5, 0, 0 }, .init(0));
+        try self.map.put(allocator, .{ 0, 0, 5 }, .init(0));
     }
     fn gameLoop(self: *App) void {
         while (self.running) {
             self.dt = self.fps_cap.delay();
 
+            std.debug.print("FPS: {}\n", .{1 / self.dt});
+
             self.handleEvents() catch
                 std.debug.print("cant handle events!!!!!!!", .{});
-
-            self.display() catch
-                std.debug.print("cant display!!!", .{});
 
             self.camera.rotate(&self.input, self.dt);
             self.camera.move(&self.input, self.dt);
 
             self.render() catch
                 std.debug.print("cant render!!!!!!!", .{});
+
+            self.display() catch
+                std.debug.print("cant display!!!", .{});
 
             if (self.input.keyDown(.escape)) {
                 self.running = false;
@@ -120,61 +133,105 @@ const App = struct {
             self.input.step(event);
         }
     }
-    fn display(self: *App) !void {
-        const surface = try self.window.getSurface();
-        const pixels = surface.getPixels().?;
-
-        const width = surface.getWidth();
-        const height = surface.getHeight();
-
-        for (0..height) |screen_y| {
-            for (0..width) |screen_x| {
-                const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
-                const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
-
-                const sampled_color = self.render_buffer.sample(perc_x, perc_y).?;
-
-                const index = utils.idx(screen_x, screen_y, width) * 4;
-
-                pixels[index] = sampled_color[2];
-                pixels[index + 1] = sampled_color[1];
-                pixels[index + 2] = sampled_color[0];
-                pixels[index + 3] = sampled_color[3];
-            }
-        }
-
-        try self.window.updateSurface();
-    }
     fn render(self: *App) !void {
-        self.render_buffer.fill(.{ 0, 0, 0, 255 });
-
         try self.renderMap();
     }
     fn renderMap(self: *App) !void {
-        const width = self.render_buffer.width;
+        self.render_buffer.fill(.{ 0, 0, 0, 255 });
+
+        self.threads_rendered = 0;
+
         const height = self.render_buffer.height;
 
-        const plane_width = @as(Vec3f, @splat(@tan(self.camera.fov[0] / 2.0)));
-        const plane_height = @as(Vec3f, @splat(@tan(self.camera.fov[1] / 2.0)));
+        const core_count = try std.Thread.getCpuCount();
 
-        for (0..width) |screen_x| {
-            for (0..height) |screen_y| {
+        const core_stride = height / core_count;
+
+        for (0..core_count) |i| {
+            const y0 = i * core_stride;
+            const y1 = (i + 1) * core_stride;
+
+            const thread = try std.Thread.spawn(.{}, renderThread, .{ self, y0, y1 });
+            thread.detach();
+        }
+
+        while (self.threads_rendered < core_count) {}
+    }
+    fn renderThread(ctx: *App, y0: usize, y1: usize) void {
+        const width = ctx.render_buffer.width;
+        const height = ctx.render_buffer.height;
+
+        const plane_width = @as(Vec3f, @splat(@tan(ctx.camera.fov[0] / 2.0)));
+        const plane_height = @as(Vec3f, @splat(@tan(ctx.camera.fov[1] / 2.0)));
+
+        for (y0..y1) |screen_y| {
+            for (0..width) |screen_x| {
                 const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width)) * 2 - 1;
                 const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height)) * 2 - 1;
 
                 const plane_x = plane_width * @as(Vec3f, @splat(perc_x));
                 const plane_y = plane_height * @as(Vec3f, @splat(perc_y));
 
-                const target = self.camera.pos + self.camera.right * plane_x + self.camera.up * plane_y + self.camera.forward;
-                const dir = vector.normalize(target - self.camera.pos);
+                const target = ctx.camera.pos + ctx.camera.right * plane_x + ctx.camera.up * plane_y + ctx.camera.forward;
+                const dir = vector.normalize(target - ctx.camera.pos);
 
-                const ray = raycasting.RayData.init(self.camera.pos, dir, 25.0);
+                const ray = raycasting.RayData.init(ctx.camera.pos, dir, 10.0);
 
-                if (raycasting.cast_ray(ray, &self.map)) |_| {
-                    self.render_buffer.setColor(screen_x, screen_y, .{ 255, 0, 0, 255 });
+                if (raycasting.cast_ray(ray, &ctx.map)) |_| {
+                    ctx.render_buffer.setColor(screen_x, screen_y, .{ 255, 0, 0, 255 });
+                }
+
+                if (!ctx.running) {
+                    return;
                 }
             }
         }
+
+        ctx.threads_rendered += 1;
+    }
+
+    fn display(self: *App) !void {
+        self.threads_displayed = 0;
+
+        const height = self.window_buffer.height;
+
+        const core_count = try std.Thread.getCpuCount();
+
+        const core_stride = height / core_count;
+
+        for (0..core_count) |i| {
+            const y0 = i * core_stride;
+            const y1 = (i + 1) * core_stride;
+
+            const thread = try std.Thread.spawn(.{}, displayThread, .{ self, y0, y1 });
+            thread.detach();
+        }
+
+        while (self.threads_displayed < core_count) {}
+
+        try self.window.updateSurface();
+    }
+    fn displayThread(ctx: *App, y0: usize, y1: usize) void {
+        const width = ctx.window_buffer.width;
+        const height = ctx.window_buffer.height;
+
+        for (y0..y1) |screen_y| {
+            for (0..width) |screen_x| {
+                const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
+                const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
+
+                const color = ctx.render_buffer.sample(perc_x, perc_y).?;
+                const corrected_color = [_]u8{ color[2], color[1], color[0], color[3] };
+
+                ctx.window_buffer.setColor(screen_x, screen_y, corrected_color);
+
+                if (!ctx.running) {
+                    return;
+                }
+            }
+        }
+
+        ctx.threads_displayed += 1;
     }
 };
 const Input = struct {
@@ -273,12 +330,12 @@ const Camera = struct {
         const delta_y = input.mouse_delta[1] * self.rot_speed * dt;
 
         self.rot[0] = remRot(self.rot[0] + delta_x);
-        self.rot[1] = std.math.clamp(self.rot[1] + delta_y, quart_rot, full_rot - quart_rot);
+        self.rot[1] = std.math.clamp(self.rot[1] + delta_y, quart_rot + 0.01, full_rot - quart_rot + 0.01);
 
-        const dir = vector.rotToDir(self.rot);
+        const dir = vector.normalize(vector.rotToDir(self.rot));
 
-        self.right = vector.cross(dir, .{ 0, 1, 0 });
-        self.up = vector.cross(dir, self.right);
+        self.right = vector.normalize(vector.cross(dir, .{ 0, 1, 0 }));
+        self.up = vector.normalize(vector.cross(dir, self.right));
         self.forward = dir;
     }
     pub fn move(self: *Camera, input: *Input, dt: f32) void {
@@ -341,5 +398,5 @@ pub fn main() !void {
         _ = allocator.deinit();
     }
 
-    try app.start();
+    try app.start(gpa);
 }

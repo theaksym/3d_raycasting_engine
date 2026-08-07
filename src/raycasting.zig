@@ -34,7 +34,7 @@ pub const RayResult = struct {
     }
 };
 
-pub fn cast_ray(ray: RayData, map: *std.AutoHashMap(vector.Vec3i, environment.Block)) ?RayResult {
+pub fn cast_ray(ray: RayData, map: *environment.Map) ?RayResult {
     const step = blk: {
         const x: f32 = a: {
             if (ray.dir[0] != 0) {
