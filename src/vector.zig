@@ -1,4 +1,5 @@
 const std = @import("std");
+const main = @import("main.zig");
 
 pub const Vec3f = @Vector(3, f32);
 pub const Vec2f = @Vector(2, f32);
@@ -13,12 +14,16 @@ pub fn len(vec: Vec3f) f32 {
     const temp = vec * vec;
     return @sqrt(temp[0] + temp[1] + temp[2]);
 }
+pub fn lenSqrt(vec: Vec3f) f32 {
+    const temp = vec * vec;
+    return temp[0] + temp[1] + temp[2];
+}
 pub fn normalize(vec: Vec3f) Vec3f {
-    const length = len(vec);
-
-    if (length == 0) {
+    if (lenSqrt(vec) == 0) {
         return vec;
     }
+
+    const length = len(vec);
 
     return vec / @as(Vec3f, @splat(length));
 }
@@ -54,6 +59,29 @@ pub fn lerp(a: Vec3f, b: Vec3f, t: f32) Vec3f {
 }
 pub fn lerpVec(a: Vec3f, b: Vec3f, t: Vec3f) Vec3f {
     return a - t * (b - a);
+}
+pub fn projectToScreen(cam: *main.Camera, pos: Vec3f, screen_width: usize, screen_height: usize) Vec2i {
+    const pos_diff = pos - cam.pos;
+    const dot_x = dot(cam.right, pos_diff);
+    const dot_y = dot(cam.up, pos_diff);
+    const dot_z = dot(cam.forward, pos_diff);
+
+    const plane_width = @tan(cam.fov[0] / 2);
+    const plane_height = @tan(cam.fov[1] / 2);
+
+    const perc_x = dot_x / dot_z / plane_width;
+    const perc_y = dot_y / dot_z / plane_height;
+
+    const offset_x: i32 = @trunc(@as(f32, @floatFromInt(screen_width / 2)) * perc_x);
+    const offset_y: i32 = @trunc(@as(f32, @floatFromInt(screen_height / 2)) * perc_y);
+
+    const screen_x: i32 = @as(i32, @intCast(screen_width / 2)) + offset_x;
+    const screen_y: i32 = @as(i32, @intCast(screen_height / 2)) + offset_y;
+
+    return .{
+        screen_x,
+        screen_y,
+    };
 }
 
 // tbh still thinking because a simd vec is quite large...

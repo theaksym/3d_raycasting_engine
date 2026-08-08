@@ -28,34 +28,22 @@ pub const Side = enum {
     Top,
 };
 
-pub const Texture = struct {
-    buffer: Buffer,
+pub const Textures = std.ArrayList(Buffer);
 
-    pub fn init(path: [:0]const u8, allocator: Allocator) !Texture {
-        const file = try sdl.image.loadFile(path);
-        const pixels = file.getPixels().?;
-        const buffer = try Buffer.init(allocator, file.getWidth(), file.getHeight());
+pub const Sprite = struct {
+    pos: vector.Vec3f,
+    width: usize,
+    height: usize,
+    texture_id: usize,
 
-        @memcpy(buffer.colors[0..], pixels[0..]);
-
-        file.deinit();
-
+    pub fn init(pos: vector.Vec3f, width: usize, height: usize, texture_id: usize) Sprite {
         return .{
-            .buffer = buffer,
+            .pos = pos,
+            .width = width,
+            .height = height,
+            .texture_id = texture_id,
         };
-    }
-    pub fn deinit(self: *const Texture, allocator: Allocator) void {
-        self.buffer.deinit(allocator);
-    }
-    pub fn sample(self: *Texture, perc_x: f32, perc_y: f32, side: Side) [4]u8 {
-        const index: usize = @intFromEnum(side);
-
-        const one_width = self.buffer.width / 6;
-        const offset = (one_width) * index;
-        const pos_x = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(one_width)) * perc_x)) + offset, 0, self.buffer.width - 1);
-        const pos_y = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(self.buffer.height)) * perc_y)), 0, self.buffer.height - 1);
-        return self.buffer.getColor(pos_x, pos_y).?;
     }
 };
 
-pub const Textures = std.ArrayList(Texture);
+pub const Sprites = std.ArrayList(Sprite);

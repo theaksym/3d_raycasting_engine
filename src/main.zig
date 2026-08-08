@@ -17,10 +17,14 @@ const Block = environment.Block;
 const Map = environment.Map;
 const Texture = environment.Texture;
 const Textures = environment.Textures;
+const Sprite = environment.Sprite;
+const Sprites = environment.Sprites;
 
 const full_rot = std.math.pi * 2.0;
 const half_rot = full_rot / 2.0;
 const quart_rot = half_rot / 2.0;
+
+const f32_inf = std.math.inf(f32);
 
 const App = struct {
     running: bool = true,
@@ -33,11 +37,13 @@ const App = struct {
 
     render_buffer: Buffer,
     display_buffer: Buffer,
+    depth_buffer: []f32,
     input: Input,
 
     camera: Camera,
     map: Map,
     textures: Textures,
+    sprites: Sprites,
 
     pub fn init(allocator: Allocator) !App {
         const init_flags = sdl.InitFlags{ .video = true };
@@ -65,11 +71,15 @@ const App = struct {
         const display_buffer = Buffer.from(win_width, win_height, pixels);
         display_buffer.fill(.{ 0, 0, 0, 255 });
 
+        const depth_buffer = try allocator.alloc(f32, render_buffer.width * render_buffer.height);
+        @memset(depth_buffer[0..], f32_inf);
+
         const input = try Input.init(allocator);
 
         const camera = Camera.init(vector.zero, .{ 0, half_rot }, 1, 1.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
         const map = Map.empty;
         const textures = Textures.empty;
+        const sprites = Sprites.empty;
 
         return .{
             .init_flags = init_flags,
@@ -79,11 +89,13 @@ const App = struct {
 
             .render_buffer = render_buffer,
             .display_buffer = display_buffer,
+            .depth_buffer = depth_buffer,
             .input = input,
 
             .camera = camera,
             .map = map,
             .textures = textures,
+            .sprites = sprites,
         };
     }
     pub fn deinit(self: *App, allocator: Allocator) void {
@@ -92,6 +104,7 @@ const App = struct {
 
         self.window.deinit();
         self.render_buffer.deinit(allocator);
+        allocator.free(self.depth_buffer);
         self.input.deinit(allocator);
         allocator.free(self.render_threads);
 
@@ -102,6 +115,7 @@ const App = struct {
         }
 
         self.textures.deinit(allocator);
+        self.sprites.deinit(allocator);
 
         sdl.quit(self.init_flags);
         sdl.shutdown();
@@ -109,25 +123,31 @@ const App = struct {
     pub fn start(self: *App, allocator: Allocator) !void {
         try self.setupMap(allocator);
         try self.setupTextures(allocator);
+        try self.setupSprites(allocator);
         self.gameLoop();
     }
     fn setupMap(self: *App, allocator: Allocator) !void {
         try self.map.put(allocator, .{ 5, 0, 0 }, .init(0));
-        try self.map.put(allocator, .{ 4, 0, 0 }, .init(0));
-        try self.map.put(allocator, .{ 4, 0, 1 }, .init(0));
-        try self.map.put(allocator, .{ 0, 0, 5 }, .init(0));
-        try self.map.put(allocator, .{ 1, 1, 5 }, .init(0));
     }
     fn setupTextures(self: *App, allocator: Allocator) !void {
-        const dirt = try Texture.init("assets/grass_spritesheet.png", allocator);
+        const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);
+        const brick = try loadTexture("assets/brick.png", allocator);
 
         try self.textures.append(allocator, dirt);
+        try self.textures.append(allocator, brick);
+    }
+    fn setupSprites(self: *App, allocator: Allocator) !void {
+        const a = Sprite.init(.{ 2.5, 0.5, 0.5 }, 200, 200, 1);
+        const b = Sprite.init(.{ 3, 0.5, 0.5 }, 200, 200, 1);
+
+        try self.sprites.append(allocator, a);
+        try self.sprites.append(allocator, b);
     }
     fn gameLoop(self: *App) void {
         while (self.running) {
             self.dt = self.fps_cap.delay();
 
-            std.debug.print("FPS: {}\n", .{1 / self.dt});
+            // std.debug.print("FPS: {}\n", .{1 / self.dt});
 
             self.handleEvents() catch
                 std.debug.print("cant handle events!!!!!!!", .{});
@@ -158,6 +178,7 @@ const App = struct {
     }
     fn render(self: *App) !void {
         @memset(self.render_threads[0..], false);
+        @memset(self.depth_buffer[0..], f32_inf);
 
         self.render_buffer.fill(.{ 0, 0, 0, 255 });
 
@@ -193,15 +214,83 @@ const App = struct {
             }
         }
 
+        self.renderSprites();
+
         try self.window.updateSurface();
     }
+    fn renderSprites(self: *App) void {
+        const width = self.display_buffer.width;
+        const height = self.display_buffer.height;
+
+        std.mem.sort(Sprite, self.sprites.items, self, sortSprite);
+
+        for (self.sprites.items) |sprite| {
+            const pos_diff = sprite.pos - self.camera.pos;
+            const dot = vector.dot(self.camera.forward, pos_diff);
+
+            if (dot < 0) {
+                continue;
+            }
+
+            const texture = &self.textures.items[sprite.texture_id];
+
+            // const dist = vector.len(self.camera.pos - sprite.pos);
+            const dist = @abs(dot);
+
+            const sprite_pos = vector.projectToScreen(&self.camera, sprite.pos, width, height);
+
+            const sprite_x = @as(isize, @intCast(sprite_pos[0]));
+            const sprite_y = @as(isize, @intCast(sprite_pos[1]));
+
+            const sprite_width: usize = @trunc(@as(f32, @floatFromInt(sprite.width)) / dist);
+            const sprite_height: usize = @trunc(@as(f32, @floatFromInt(sprite.height)) / dist);
+
+            self.renderSprite(texture, sprite_x, sprite_y, sprite_width, sprite_height, dist);
+        }
+    }
+    fn renderSprite(self: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, dist: f32) void {
+        const width_ratio = @as(f32, @floatFromInt(self.render_buffer.width)) / @as(f32, @floatFromInt(self.display_buffer.width));
+        const height_ratio = @as(f32, @floatFromInt(self.render_buffer.height)) / @as(f32, @floatFromInt(self.display_buffer.height));
+
+        for (0..height) |screen_y| {
+            for (0..width) |screen_x| {
+                const perc_x =
+                    @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
+                const perc_y =
+                    @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
+
+                const color = texture.sample(perc_x, perc_y).?;
+                const corrected_color = [_]u8{ color[2], color[1], color[0], color[3] };
+
+                const pos_x = x - @divTrunc(@as(isize, @intCast(width)), 2) + @as(isize, @intCast(screen_x));
+                const pos_y = y - @divTrunc(@as(isize, @intCast(height)), 2) + @as(isize, @intCast(screen_y));
+
+                if (pos_x >= 0 and pos_x < self.display_buffer.width and pos_y >= 0 and pos_y < self.display_buffer.height) {
+                    const depth_x: usize = @trunc(@as(f32, @floatFromInt(pos_x)) * width_ratio);
+                    const depth_y: usize = @trunc(@as(f32, @floatFromInt(pos_y)) * height_ratio);
+                    const index = utils.idx(depth_x, depth_y, self.render_buffer.width);
+                    const depth = self.depth_buffer[index];
+
+                    if (dist < depth) {
+                        self.display_buffer.setColor(@intCast(pos_x), @intCast(pos_y), corrected_color);
+                    }
+                }
+            }
+        }
+    }
+    fn sortSprite(ctx: *App, lh: Sprite, rh: Sprite) bool {
+        const dist1 = vector.len(ctx.camera.pos - lh.pos);
+        const dist2 = vector.len(ctx.camera.pos - rh.pos);
+
+        return dist1 > dist2;
+    }
     fn renderThreadRoutine(ctx: *App, render_y0: usize, render_y1: usize, display_y0: usize, display_y1: usize, index: usize) void {
-        ctx.renderThread(render_y0, render_y1);
+        ctx.renderMapThread(render_y0, render_y1);
         ctx.displayThread(display_y0, display_y1);
 
         ctx.render_threads[index] = true;
     }
-    fn renderThread(ctx: *App, y0: usize, y1: usize) void {
+    fn renderMapThread(ctx: *App, y0: usize, y1: usize) void {
         const width = ctx.render_buffer.width;
         const height = ctx.render_buffer.height;
 
@@ -210,11 +299,11 @@ const App = struct {
 
         for (y0..y1) |screen_y| {
             for (0..width) |screen_x| {
-                const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width)) * 2 - 1;
-                const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height)) * 2 - 1;
+                const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
+                const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
 
-                const plane_x = plane_width * @as(Vec3f, @splat(perc_x));
-                const plane_y = plane_height * @as(Vec3f, @splat(perc_y));
+                const plane_x = plane_width * @as(Vec3f, @splat(perc_x * 2 - 1));
+                const plane_y = plane_height * @as(Vec3f, @splat(perc_y * 2 - 1));
 
                 const target = ctx.camera.pos + ctx.camera.right * plane_x + ctx.camera.up * plane_y + ctx.camera.forward;
                 const dir = vector.normalize(target - ctx.camera.pos);
@@ -223,8 +312,11 @@ const App = struct {
 
                 if (raycasting.cast_ray(ray, &ctx.map)) |result| {
                     const texture = &ctx.textures.items[result.block.texture_id];
-                    const color = texture.sample(result.tex_coord[0], result.tex_coord[1], result.side);
+                    const color = sampleBlockTexture(texture, result.tex_coord[0], result.tex_coord[1], result.side);
                     ctx.render_buffer.setColor(screen_x, screen_y, color);
+
+                    const depth_index = utils.idx(screen_x, screen_y, ctx.render_buffer.width);
+                    ctx.depth_buffer[depth_index] = result.dist;
                 }
 
                 if (!ctx.running) {
@@ -322,7 +414,7 @@ const Input = struct {
         return !self.new_keyboard_keys[index] and self.old_keyboard_keys[index];
     }
 };
-const Camera = struct {
+pub const Camera = struct {
     pos: Vec3f,
     rot: Vec2f,
 
@@ -407,6 +499,26 @@ pub fn remRot(rot: f32) f32 {
     }
 
     return rot;
+}
+pub fn loadTexture(path: [:0]const u8, allocator: Allocator) !Buffer {
+    const file = try sdl.image.loadFile(path);
+    const pixels = file.getPixels().?;
+    const buffer = try Buffer.init(allocator, file.getWidth(), file.getHeight());
+
+    @memcpy(buffer.colors[0..], pixels[0..]);
+
+    file.deinit();
+
+    return buffer;
+}
+pub fn sampleBlockTexture(buffer: *Buffer, perc_x: f32, perc_y: f32, side: environment.Side) [4]u8 {
+    const index: usize = @intFromEnum(side);
+
+    const one_width = buffer.width / 6;
+    const offset = (one_width) * index;
+    const pos_x = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(one_width)) * perc_x)) + offset, 0, buffer.width - 1);
+    const pos_y = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(buffer.height)) * perc_y)), 0, buffer.height - 1);
+    return buffer.getColor(pos_x, pos_y).?;
 }
 pub fn main() !void {
     var allocator = std.heap.DebugAllocator(.{}).init;
