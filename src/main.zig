@@ -29,11 +29,10 @@ const App = struct {
     window: Window,
     fps_cap: sdl.extras.FramerateCapper(f32),
     dt: f32 = 0,
-    threads_rendered: u8 = 0,
-    threads_displayed: u8 = 0,
+    render_threads: []bool,
 
     render_buffer: Buffer,
-    window_buffer: Buffer,
+    display_buffer: Buffer,
     input: Input,
 
     camera: Camera,
@@ -57,11 +56,14 @@ const App = struct {
 
         const fps_cap = sdl.extras.FramerateCapper(f32){ .mode = .{ .limited = 60 } };
 
+        const core_count = try std.Thread.getCpuCount();
+        const render_threads = try allocator.alloc(bool, core_count);
+
         const render_buffer = try Buffer.init(allocator, 100, 100);
         render_buffer.fill(.{ 0, 0, 0, 255 });
 
-        const window_buffer = Buffer.from(win_width, win_height, pixels);
-        window_buffer.fill(.{ 0, 0, 0, 255 });
+        const display_buffer = Buffer.from(win_width, win_height, pixels);
+        display_buffer.fill(.{ 0, 0, 0, 255 });
 
         const input = try Input.init(allocator);
 
@@ -73,9 +75,10 @@ const App = struct {
             .init_flags = init_flags,
             .window = window,
             .fps_cap = fps_cap,
+            .render_threads = render_threads,
 
             .render_buffer = render_buffer,
-            .window_buffer = window_buffer,
+            .display_buffer = display_buffer,
             .input = input,
 
             .camera = camera,
@@ -90,6 +93,7 @@ const App = struct {
         self.window.deinit();
         self.render_buffer.deinit(allocator);
         self.input.deinit(allocator);
+        allocator.free(self.render_threads);
 
         self.map.deinit(allocator);
 
@@ -112,6 +116,7 @@ const App = struct {
         try self.map.put(allocator, .{ 4, 0, 0 }, .init(0));
         try self.map.put(allocator, .{ 4, 0, 1 }, .init(0));
         try self.map.put(allocator, .{ 0, 0, 5 }, .init(0));
+        try self.map.put(allocator, .{ 1, 1, 5 }, .init(0));
     }
     fn setupTextures(self: *App, allocator: Allocator) !void {
         const dirt = try Texture.init("assets/grass_spritesheet.png", allocator);
@@ -131,10 +136,7 @@ const App = struct {
             self.camera.move(&self.input, self.dt);
 
             self.render() catch
-                std.debug.print("cant render!!!!!!!", .{});
-
-            self.display() catch
-                std.debug.print("cant display!!!", .{});
+                std.debug.print("cant render!!!!!!!\n", .{});
 
             if (self.input.keyDown(.escape)) {
                 self.running = false;
@@ -155,28 +157,49 @@ const App = struct {
         }
     }
     fn render(self: *App) !void {
-        try self.renderMap();
-    }
-    fn renderMap(self: *App) !void {
+        @memset(self.render_threads[0..], false);
+
         self.render_buffer.fill(.{ 0, 0, 0, 255 });
 
-        self.threads_rendered = 0;
+        const core_count = self.render_threads.len;
 
-        const height = self.render_buffer.height;
+        const render_height = self.render_buffer.height;
+        const display_height = self.display_buffer.height;
 
-        const core_count = try std.Thread.getCpuCount() / 2;
-
-        const core_stride = height / core_count;
+        const render_stride = render_height / core_count;
+        const display_stride = display_height / core_count;
 
         for (0..core_count) |i| {
-            const y0 = i * core_stride;
-            const y1 = (i + 1) * core_stride;
+            const render_y0 = render_stride * i;
+            const render_y1 = render_stride * (i + 1);
+            const display_y0 = display_stride * i;
+            const display_y1 = display_stride * (i + 1);
 
-            const thread = try std.Thread.spawn(.{}, renderThread, .{ self, y0, y1 });
+            const thread = try std.Thread.spawn(.{}, renderThreadRoutine, .{ self, render_y0, render_y1, display_y0, display_y1, i });
             thread.detach();
         }
 
-        while (self.threads_rendered < core_count) {}
+        while (true) {
+            var done: u8 = 0;
+
+            for (self.render_threads) |value| {
+                if (value) {
+                    done += 1;
+                }
+            }
+
+            if (done == core_count) {
+                break;
+            }
+        }
+
+        try self.window.updateSurface();
+    }
+    fn renderThreadRoutine(ctx: *App, render_y0: usize, render_y1: usize, display_y0: usize, display_y1: usize, index: usize) void {
+        ctx.renderThread(render_y0, render_y1);
+        ctx.displayThread(display_y0, display_y1);
+
+        ctx.render_threads[index] = true;
     }
     fn renderThread(ctx: *App, y0: usize, y1: usize) void {
         const width = ctx.render_buffer.width;
@@ -209,34 +232,10 @@ const App = struct {
                 }
             }
         }
-
-        ctx.threads_rendered += 1;
-    }
-
-    fn display(self: *App) !void {
-        self.threads_displayed = 0;
-
-        const height = self.window_buffer.height;
-
-        const core_count = try std.Thread.getCpuCount() / 2;
-
-        const core_stride = height / core_count;
-
-        for (0..core_count) |i| {
-            const y0 = i * core_stride;
-            const y1 = (i + 1) * core_stride;
-
-            const thread = try std.Thread.spawn(.{}, displayThread, .{ self, y0, y1 });
-            thread.detach();
-        }
-
-        while (self.threads_displayed < core_count) {}
-
-        try self.window.updateSurface();
     }
     fn displayThread(ctx: *App, y0: usize, y1: usize) void {
-        const width = ctx.window_buffer.width;
-        const height = ctx.window_buffer.height;
+        const width = ctx.display_buffer.width;
+        const height = ctx.display_buffer.height;
 
         for (y0..y1) |screen_y| {
             for (0..width) |screen_x| {
@@ -246,15 +245,13 @@ const App = struct {
                 const color = ctx.render_buffer.sample(perc_x, perc_y).?;
                 const corrected_color = [_]u8{ color[2], color[1], color[0], color[3] };
 
-                ctx.window_buffer.setColor(screen_x, screen_y, corrected_color);
+                ctx.display_buffer.setColor(screen_x, screen_y, corrected_color);
 
                 if (!ctx.running) {
                     return;
                 }
             }
         }
-
-        ctx.threads_displayed += 1;
     }
 };
 const Input = struct {

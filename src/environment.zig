@@ -19,6 +19,15 @@ pub const Block = struct {
     }
 };
 
+pub const Side = enum {
+    Left,
+    Right,
+    Back,
+    Front,
+    Bottom,
+    Top,
+};
+
 pub const Texture = struct {
     buffer: Buffer,
 
@@ -38,12 +47,14 @@ pub const Texture = struct {
     pub fn deinit(self: *const Texture, allocator: Allocator) void {
         self.buffer.deinit(allocator);
     }
-    pub fn sample(self: *Texture, perc_x: f32, perc_y: f32, side: usize) [4]u8 {
+    pub fn sample(self: *Texture, perc_x: f32, perc_y: f32, side: Side) [4]u8 {
+        const index: usize = @intFromEnum(side);
+
         const one_width = self.buffer.width / 6;
-        const one_x = @as(usize, @trunc(@as(f32, @floatFromInt(one_width - 1)) * perc_x));
-        const one_y = @as(usize, @trunc(@as(f32, @floatFromInt(self.buffer.height - 1)) * perc_y));
-        const offset = one_width * side;
-        return self.buffer.getColor(one_x + offset, one_y).?;
+        const offset = (one_width) * index;
+        const pos_x = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(one_width)) * perc_x)) + offset, 0, self.buffer.width - 1);
+        const pos_y = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(self.buffer.height)) * perc_y)), 0, self.buffer.height - 1);
+        return self.buffer.getColor(pos_x, pos_y).?;
     }
 };
 

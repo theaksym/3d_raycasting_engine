@@ -2,8 +2,9 @@ const std = @import("std");
 const vector = @import("vector.zig");
 const environment = @import("environment.zig");
 
-const Block = environment.Block;
 const Map = environment.Map;
+const Block = environment.Block;
+const Side = environment.Side;
 
 pub const RayData = struct {
     origin: vector.Vec3f,
@@ -23,11 +24,11 @@ pub const RayResult = struct {
     hit: vector.Vec3f,
     cell: vector.Vec3i,
     dist: f32,
-    side: usize,
+    side: Side,
     tex_coord: vector.Vec2f,
     block: *Block,
 
-    pub fn init(hit: vector.Vec3f, cell: vector.Vec3i, dist: f32, side: usize, tex_coord: vector.Vec2f, block: *Block) RayResult {
+    pub fn init(hit: vector.Vec3f, cell: vector.Vec3i, dist: f32, side: Side, tex_coord: vector.Vec2f, block: *Block) RayResult {
         return .{
             .hit = hit,
             .cell = cell,
@@ -49,19 +50,19 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
             }
         };
 
-        const y: f32 = b: {
+        const y: f32 = a: {
             if (ray.dir[1] != 0) {
-                break :b @abs(1 / ray.dir[1]);
+                break :a @abs(1 / ray.dir[1]);
             } else {
-                break :b std.math.inf(f32);
+                break :a std.math.inf(f32);
             }
         };
 
-        const z: f32 = c: {
+        const z: f32 = a: {
             if (ray.dir[2] != 0) {
-                break :c @abs(1 / ray.dir[2]);
+                break :a @abs(1 / ray.dir[2]);
             } else {
-                break :c std.math.inf(f32);
+                break :a std.math.inf(f32);
             }
         };
 
@@ -76,18 +77,18 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
                 break :a -1;
             }
         };
-        const y: i32 = b: {
+        const y: i32 = a: {
             if (ray.dir[1] > 0) {
-                break :b 1;
+                break :a 1;
             } else {
-                break :b -1;
+                break :a -1;
             }
         };
-        const z: i32 = c: {
+        const z: i32 = a: {
             if (ray.dir[2] > 0) {
-                break :c 1;
+                break :a 1;
             } else {
-                break :c -1;
+                break :a -1;
             }
         };
 
@@ -105,19 +106,19 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
             }
         };
 
-        const y = b: {
+        const y = a: {
             if (dir[1] > 0) {
-                break :b (@as(f32, @floatFromInt(cell[1] + 1)) - ray.origin[1]) * step[1];
+                break :a (@as(f32, @floatFromInt(cell[1] + 1)) - ray.origin[1]) * step[1];
             } else {
-                break :b (ray.origin[1] - @as(f32, @floatFromInt(cell[1]))) * step[1];
+                break :a (ray.origin[1] - @as(f32, @floatFromInt(cell[1]))) * step[1];
             }
         };
 
-        const z = c: {
+        const z = a: {
             if (dir[2] > 0) {
-                break :c (@as(f32, @floatFromInt(cell[2] + 1)) - ray.origin[2]) * step[2];
+                break :a (@as(f32, @floatFromInt(cell[2] + 1)) - ray.origin[2]) * step[2];
             } else {
-                break :c (ray.origin[2] - @as(f32, @floatFromInt(cell[2]))) * step[2];
+                break :a (ray.origin[2] - @as(f32, @floatFromInt(cell[2]))) * step[2];
             }
         };
 
@@ -126,7 +127,7 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
 
     var dist: f32 = 0.0;
 
-    var side: usize = 0;
+    var side = Side.Right;
 
     while (dist < ray.max_dist) {
         if (dist_3d[0] < dist_3d[1]) {
@@ -135,20 +136,20 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
                 dist = dist_3d[0];
                 dist_3d[0] += step[0];
 
-                if (dir[0] < 0) {
-                    side = 0;
+                if (dir[0] > 0) {
+                    side = .Left;
                 } else {
-                    side = 1;
+                    side = .Right;
                 }
             } else {
                 cell[2] += dir[2];
                 dist = dist_3d[2];
                 dist_3d[2] += step[2];
 
-                if (dir[2] < 0) {
-                    side = 2;
+                if (dir[2] > 0) {
+                    side = .Back;
                 } else {
-                    side = 3;
+                    side = .Front;
                 }
             }
         } else {
@@ -157,36 +158,45 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
                 dist = dist_3d[1];
                 dist_3d[1] += step[1];
 
-                if (dir[1] < 0) {
-                    side = 4;
+                if (dir[1] > 0) {
+                    side = .Bottom;
                 } else {
-                    side = 5;
+                    side = .Top;
                 }
             } else {
                 cell[2] += dir[2];
                 dist = dist_3d[2];
                 dist_3d[2] += step[2];
 
-                if (dir[2] < 0) {
-                    side = 2;
+                if (dir[2] > 0) {
+                    side = .Back;
                 } else {
-                    side = 3;
+                    side = .Front;
                 }
             }
         }
 
         if (map.getPtr(cell)) |block| {
             const hit = ray.origin + ray.dir * @as(vector.Vec3f, @splat(dist));
+
             const tex_coord = blk: {
                 const x = @as(f32, @floatFromInt(cell[0] + 1)) - hit[0];
                 const y = @as(f32, @floatFromInt(cell[1] + 1)) - hit[1];
                 const z = @as(f32, @floatFromInt(cell[2] + 1)) - hit[2];
 
+                // switch (side) {
+                //     .Left, .Right => break :blk vector.Vec2f{ z, y },
+                //     .Back, .Front => break :blk vector.Vec2f{ x, y },
+                //     .Bottom, .Top => break :blk vector.Vec2f{ x, z },
+                // }
+
                 switch (side) {
-                    0, 1 => break :blk vector.Vec2f{ z, y },
-                    2, 3 => break :blk vector.Vec2f{ x, y },
-                    4, 5 => break :blk vector.Vec2f{ x, z },
-                    else => return null,
+                    .Left => break :blk vector.Vec2f{ 1 - z, y },
+                    .Right => break :blk vector.Vec2f{ z, y },
+                    .Back => break :blk vector.Vec2f{ x, y },
+                    .Front => break :blk vector.Vec2f{ 1 - x, y },
+                    .Bottom => break :blk vector.Vec2f{ 1 - x, z },
+                    .Top => break :blk vector.Vec2f{ x, z },
                 }
             };
 
