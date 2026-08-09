@@ -137,7 +137,7 @@ const App = struct {
         try self.textures.append(allocator, baltazar);
     }
     fn setupSprites(self: *App, allocator: Allocator) !void {
-        const a = Sprite.init(.{ 7, 2, 1 }, 600, 600, 1);
+        const a = Sprite.init(.{ 7, 2, 1 }, 100, 100, 1, false);
 
         try self.sprites.append(allocator, a);
     }
@@ -175,6 +175,14 @@ const App = struct {
         }
     }
     fn render(self: *App) !void {
+        try self.renderMap();
+        try self.renderSprites(false);
+        try self.display();
+        try self.renderSprites(true);
+
+        try self.window.updateSurface();
+    }
+    fn renderMap(self: *App) !void {
         @memset(self.render_threads[0..], false);
         @memset(self.depth_buffer[0..], f32_inf);
 
@@ -183,10 +191,8 @@ const App = struct {
         const core_count = self.render_threads.len;
 
         const render_height = self.render_buffer.height;
-        const display_height = self.display_buffer.height;
 
         const render_stride = render_height / core_count;
-        const display_stride = display_height / core_count;
 
         for (0..core_count) |i| {
             const render_y0 = render_stride * i;
@@ -198,16 +204,7 @@ const App = struct {
                 }
             };
 
-            const display_y0 = display_stride * i;
-            const display_y1 = blk: {
-                if (i < core_count - 1) {
-                    break :blk display_stride * (i + 1);
-                } else {
-                    break :blk display_height;
-                }
-            };
-
-            const thread = try std.Thread.spawn(.{}, renderThreadRoutine, .{ self, render_y0, render_y1, display_y0, display_y1, i });
+            const thread = try std.Thread.spawn(.{}, renderMapThread, .{ self, render_y0, render_y1, i });
             thread.detach();
         }
 
@@ -224,26 +221,66 @@ const App = struct {
                 break;
             }
         }
-
+    }
+    fn display(self: *App) !void {
         @memset(self.render_threads[0..], false);
 
-        try self.renderSprites();
+        const core_count = self.render_threads.len;
 
-        try self.window.updateSurface();
+        const display_height = self.display_buffer.height;
+
+        const display_stride = display_height / core_count;
+
+        for (0..core_count) |i| {
+            const display_y0 = display_stride * i;
+            const display_y1 = blk: {
+                if (i < core_count - 1) {
+                    break :blk display_stride * (i + 1);
+                } else {
+                    break :blk display_height;
+                }
+            };
+
+            const thread = try std.Thread.spawn(.{}, displayThread, .{ self, display_y0, display_y1, i });
+            thread.detach();
+        }
+
+        while (true) {
+            var done: u8 = 0;
+
+            for (self.render_threads) |value| {
+                if (value) {
+                    done += 1;
+                }
+            }
+
+            if (done == core_count) {
+                break;
+            }
+        }
     }
     // tbh i find it kinda amazing that i didnt spit some song lyrics bullshit like i always do
     // maybe because everything has been going well so far so i didnt need to cope
-    fn renderSprites(self: *App) !void {
-        const width = self.display_buffer.width;
-        const height = self.display_buffer.height;
-
+    fn renderSprites(self: *App, displayed: bool) !void {
         std.mem.sort(Sprite, self.sprites.items, self, sortSprite);
 
         for (self.sprites.items) |sprite| {
+            if (sprite.display_directly != displayed) {
+                continue;
+            }
+
+            const current_buffer = switch (sprite.display_directly) {
+                true => &self.display_buffer,
+                false => &self.render_buffer,
+            };
+
+            const width = current_buffer.width;
+            const height = current_buffer.height;
+
             const pos_diff = sprite.pos - self.camera.pos;
             const dot = vector.dot(self.camera.forward, pos_diff);
 
-            if (dot < 0) {
+            if (dot < 0.1) {
                 continue;
             }
 
@@ -259,10 +296,10 @@ const App = struct {
             const sprite_width: usize = @trunc(@as(f32, @floatFromInt(sprite.width)) / dist);
             const sprite_height: usize = @trunc(@as(f32, @floatFromInt(sprite.height)) / dist);
 
-            try self.renderSprite(texture, sprite_x, sprite_y, sprite_width, sprite_height, dist);
+            try self.renderSprite(texture, sprite_x, sprite_y, sprite_width, sprite_height, dist, sprite.display_directly);
         }
     }
-    fn renderSprite(self: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, dist: f32) !void {
+    fn renderSprite(self: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, dist: f32, display_directly: bool) !void {
         @memset(self.render_threads[0..], false);
 
         const core_count = self.render_threads.len;
@@ -278,7 +315,7 @@ const App = struct {
                 }
             };
 
-            const thread = try std.Thread.spawn(.{}, renderSpriteThread, .{ self, texture, x, y, width, height, y0, y1, dist, i });
+            const thread = try std.Thread.spawn(.{}, renderSpriteThread, .{ self, texture, x, y, width, height, y0, y1, dist, display_directly, i });
             thread.detach();
         }
 
@@ -296,9 +333,14 @@ const App = struct {
             }
         }
     }
-    fn renderSpriteThread(ctx: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, y0: isize, y1: isize, dist: f32, index: usize) void {
-        const width_ratio = @as(f32, @floatFromInt(ctx.render_buffer.width)) / @as(f32, @floatFromInt(ctx.display_buffer.width));
-        const height_ratio = @as(f32, @floatFromInt(ctx.render_buffer.height)) / @as(f32, @floatFromInt(ctx.display_buffer.height));
+    fn renderSpriteThread(ctx: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, y0: isize, y1: isize, dist: f32, display_directly: bool, index: usize) void {
+        const current_buffer = switch (display_directly) {
+            true => &ctx.display_buffer,
+            false => &ctx.render_buffer,
+        };
+
+        const width_ratio = @as(f32, @floatFromInt(ctx.render_buffer.width)) / @as(f32, @floatFromInt(current_buffer.width));
+        const height_ratio = @as(f32, @floatFromInt(ctx.render_buffer.height)) / @as(f32, @floatFromInt(current_buffer.height));
 
         for (0..width) |screen_x| {
             var screen_y = y0;
@@ -310,7 +352,10 @@ const App = struct {
                     @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
 
                 const color = texture.sample(perc_x, perc_y).?;
-                const corrected_color = [_]u8{ color[2], color[1], color[0], color[3] };
+                const corrected_color = switch (display_directly) {
+                    true => [_]u8{ color[2], color[1], color[0], color[3] },
+                    false => color,
+                };
 
                 if (corrected_color[3] != 255) {
                     continue;
@@ -319,14 +364,14 @@ const App = struct {
                 const pos_x = x - @divTrunc(@as(isize, @intCast(width)), 2) + @as(isize, @intCast(screen_x));
                 const pos_y = y - @divTrunc(@as(isize, @intCast(height)), 2) + @as(isize, @intCast(screen_y));
 
-                if (pos_x >= 0 and pos_x < ctx.display_buffer.width and pos_y >= 0 and pos_y < ctx.display_buffer.height) {
+                if (pos_x >= 0 and pos_x < current_buffer.width and pos_y >= 0 and pos_y < current_buffer.height) {
                     const depth_x: usize = @trunc(@as(f32, @floatFromInt(pos_x)) * width_ratio);
                     const depth_y: usize = @trunc(@as(f32, @floatFromInt(pos_y)) * height_ratio);
                     const depth_index = utils.idx(depth_x, depth_y, ctx.render_buffer.width);
                     const depth = ctx.depth_buffer[depth_index];
 
                     if (dist < depth) {
-                        ctx.display_buffer.setColor(@intCast(pos_x), @intCast(pos_y), corrected_color);
+                        current_buffer.setColor(@intCast(pos_x), @intCast(pos_y), corrected_color);
                     }
                 }
 
@@ -342,13 +387,7 @@ const App = struct {
 
         return dist1 > dist2;
     }
-    fn renderThreadRoutine(ctx: *App, render_y0: usize, render_y1: usize, display_y0: usize, display_y1: usize, index: usize) void {
-        ctx.renderMapThread(render_y0, render_y1);
-        ctx.displayThread(display_y0, display_y1);
-
-        ctx.render_threads[index] = true;
-    }
-    fn renderMapThread(ctx: *App, y0: usize, y1: usize) void {
+    fn renderMapThread(ctx: *App, y0: usize, y1: usize, index: usize) void {
         const width = ctx.render_buffer.width;
         const height = ctx.render_buffer.height;
 
@@ -382,8 +421,10 @@ const App = struct {
                 }
             }
         }
+
+        ctx.render_threads[index] = true;
     }
-    fn displayThread(ctx: *App, y0: usize, y1: usize) void {
+    fn displayThread(ctx: *App, y0: usize, y1: usize, index: usize) void {
         const width = ctx.display_buffer.width;
         const height = ctx.display_buffer.height;
 
@@ -402,6 +443,8 @@ const App = struct {
                 }
             }
         }
+
+        ctx.render_threads[index] = true;
     }
 };
 const Input = struct {
