@@ -131,23 +131,21 @@ const App = struct {
     }
     fn setupTextures(self: *App, allocator: Allocator) !void {
         const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);
-        const brick = try loadTexture("assets/brick.png", allocator);
+        const baltazar = try loadTexture("assets/baltazar.png", allocator);
 
         try self.textures.append(allocator, dirt);
-        try self.textures.append(allocator, brick);
+        try self.textures.append(allocator, baltazar);
     }
     fn setupSprites(self: *App, allocator: Allocator) !void {
-        const a = Sprite.init(.{ 2.5, 0.5, 0.5 }, 200, 200, 1);
-        const b = Sprite.init(.{ 3, 0.5, 0.5 }, 200, 200, 1);
+        const a = Sprite.init(.{ 7, 2, 1 }, 600, 600, 1);
 
         try self.sprites.append(allocator, a);
-        try self.sprites.append(allocator, b);
     }
     fn gameLoop(self: *App) void {
         while (self.running) {
             self.dt = self.fps_cap.delay();
 
-            // std.debug.print("FPS: {}\n", .{1 / self.dt});
+            std.debug.print("FPS: {}\n", .{1 / self.dt});
 
             self.handleEvents() catch
                 std.debug.print("cant handle events!!!!!!!", .{});
@@ -192,9 +190,22 @@ const App = struct {
 
         for (0..core_count) |i| {
             const render_y0 = render_stride * i;
-            const render_y1 = render_stride * (i + 1);
+            const render_y1 = blk: {
+                if (i < core_count - 1) {
+                    break :blk render_stride * (i + 1);
+                } else {
+                    break :blk render_height;
+                }
+            };
+
             const display_y0 = display_stride * i;
-            const display_y1 = display_stride * (i + 1);
+            const display_y1 = blk: {
+                if (i < core_count - 1) {
+                    break :blk display_stride * (i + 1);
+                } else {
+                    break :blk display_height;
+                }
+            };
 
             const thread = try std.Thread.spawn(.{}, renderThreadRoutine, .{ self, render_y0, render_y1, display_y0, display_y1, i });
             thread.detach();
@@ -214,11 +225,15 @@ const App = struct {
             }
         }
 
-        self.renderSprites();
+        @memset(self.render_threads[0..], false);
+
+        try self.renderSprites();
 
         try self.window.updateSurface();
     }
-    fn renderSprites(self: *App) void {
+    // tbh i find it kinda amazing that i didnt spit some song lyrics bullshit like i always do
+    // maybe because everything has been going well so far so i didnt need to cope
+    fn renderSprites(self: *App) !void {
         const width = self.display_buffer.width;
         const height = self.display_buffer.height;
 
@@ -234,8 +249,7 @@ const App = struct {
 
             const texture = &self.textures.items[sprite.texture_id];
 
-            // const dist = vector.len(self.camera.pos - sprite.pos);
-            const dist = @abs(dot);
+            const dist = vector.len(pos_diff);
 
             const sprite_pos = vector.projectToScreen(&self.camera, sprite.pos, width, height);
 
@@ -245,15 +259,51 @@ const App = struct {
             const sprite_width: usize = @trunc(@as(f32, @floatFromInt(sprite.width)) / dist);
             const sprite_height: usize = @trunc(@as(f32, @floatFromInt(sprite.height)) / dist);
 
-            self.renderSprite(texture, sprite_x, sprite_y, sprite_width, sprite_height, dist);
+            try self.renderSprite(texture, sprite_x, sprite_y, sprite_width, sprite_height, dist);
         }
     }
-    fn renderSprite(self: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, dist: f32) void {
-        const width_ratio = @as(f32, @floatFromInt(self.render_buffer.width)) / @as(f32, @floatFromInt(self.display_buffer.width));
-        const height_ratio = @as(f32, @floatFromInt(self.render_buffer.height)) / @as(f32, @floatFromInt(self.display_buffer.height));
+    fn renderSprite(self: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, dist: f32) !void {
+        @memset(self.render_threads[0..], false);
 
-        for (0..height) |screen_y| {
-            for (0..width) |screen_x| {
+        const core_count = self.render_threads.len;
+        const sprite_stride = height / core_count;
+
+        for (0..core_count) |i| {
+            const y0: isize = @intCast(sprite_stride * i);
+            const y1: isize = blk: {
+                if (i < core_count - 1) {
+                    break :blk @intCast(sprite_stride * (i + 1));
+                } else {
+                    break :blk @intCast(height);
+                }
+            };
+
+            const thread = try std.Thread.spawn(.{}, renderSpriteThread, .{ self, texture, x, y, width, height, y0, y1, dist, i });
+            thread.detach();
+        }
+
+        while (true) {
+            var done: u8 = 0;
+
+            for (self.render_threads) |value| {
+                if (value) {
+                    done += 1;
+                }
+            }
+
+            if (done == core_count) {
+                break;
+            }
+        }
+    }
+    fn renderSpriteThread(ctx: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, y0: isize, y1: isize, dist: f32, index: usize) void {
+        const width_ratio = @as(f32, @floatFromInt(ctx.render_buffer.width)) / @as(f32, @floatFromInt(ctx.display_buffer.width));
+        const height_ratio = @as(f32, @floatFromInt(ctx.render_buffer.height)) / @as(f32, @floatFromInt(ctx.display_buffer.height));
+
+        for (0..width) |screen_x| {
+            var screen_y = y0;
+
+            while (screen_y < y1) {
                 const perc_x =
                     @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
                 const perc_y =
@@ -262,21 +312,29 @@ const App = struct {
                 const color = texture.sample(perc_x, perc_y).?;
                 const corrected_color = [_]u8{ color[2], color[1], color[0], color[3] };
 
+                if (corrected_color[3] != 255) {
+                    continue;
+                }
+
                 const pos_x = x - @divTrunc(@as(isize, @intCast(width)), 2) + @as(isize, @intCast(screen_x));
                 const pos_y = y - @divTrunc(@as(isize, @intCast(height)), 2) + @as(isize, @intCast(screen_y));
 
-                if (pos_x >= 0 and pos_x < self.display_buffer.width and pos_y >= 0 and pos_y < self.display_buffer.height) {
+                if (pos_x >= 0 and pos_x < ctx.display_buffer.width and pos_y >= 0 and pos_y < ctx.display_buffer.height) {
                     const depth_x: usize = @trunc(@as(f32, @floatFromInt(pos_x)) * width_ratio);
                     const depth_y: usize = @trunc(@as(f32, @floatFromInt(pos_y)) * height_ratio);
-                    const index = utils.idx(depth_x, depth_y, self.render_buffer.width);
-                    const depth = self.depth_buffer[index];
+                    const depth_index = utils.idx(depth_x, depth_y, ctx.render_buffer.width);
+                    const depth = ctx.depth_buffer[depth_index];
 
                     if (dist < depth) {
-                        self.display_buffer.setColor(@intCast(pos_x), @intCast(pos_y), corrected_color);
+                        ctx.display_buffer.setColor(@intCast(pos_x), @intCast(pos_y), corrected_color);
                     }
                 }
+
+                screen_y += 1;
             }
         }
+
+        ctx.render_threads[index] = true;
     }
     fn sortSprite(ctx: *App, lh: Sprite, rh: Sprite) bool {
         const dist1 = vector.len(ctx.camera.pos - lh.pos);
@@ -501,9 +559,17 @@ pub fn remRot(rot: f32) f32 {
     return rot;
 }
 pub fn loadTexture(path: [:0]const u8, allocator: Allocator) !Buffer {
-    const file = try sdl.image.loadFile(path);
+    const file = blk: {
+        const temp = try sdl.image.loadFile(path);
+        defer temp.deinit();
+        break :blk try temp.convertFormat(.packed_abgr_8_8_8_8);
+    };
+
+    const width = file.getWidth();
+    const height = file.getHeight();
+
     const pixels = file.getPixels().?;
-    const buffer = try Buffer.init(allocator, file.getWidth(), file.getHeight());
+    const buffer = try Buffer.init(allocator, width, height);
 
     @memcpy(buffer.colors[0..], pixels[0..]);
 
