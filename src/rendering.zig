@@ -8,19 +8,9 @@ const raycasting = @import("raycasting.zig");
 
 const App = main.App;
 const Allocator = std.mem.Allocator;
-const Keycode = sdl.keycode.Keycode;
 const Buffer = utils.Buffer;
-const Window = sdl.video.Window;
 const Vec3f = vector.Vec3f;
-const Vec2f = vector.Vec2f;
-const Vec3i = vector.Vec3i;
-const Vec2i = vector.Vec2i;
-const Block = environment.Block;
-const Map = environment.Map;
-const Texture = environment.Texture;
-const Textures = environment.Textures;
 const Sprite = environment.Sprite;
-const Sprites = environment.Sprites;
 const Thread = std.Thread;
 
 const f32_inf = main.f32_inf;

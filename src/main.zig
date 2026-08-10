@@ -7,7 +7,7 @@ const raycasting = @import("raycasting.zig");
 const rendering = @import("rendering.zig");
 
 const Allocator = std.mem.Allocator;
-const Keycode = sdl.keycode.Keycode;
+const Key = sdl.Scancode;
 const Input = @import("input.zig").Input;
 const Buffer = utils.Buffer;
 const Window = sdl.video.Window;
@@ -17,7 +17,6 @@ const Vec3i = vector.Vec3i;
 const Vec2i = vector.Vec2i;
 const Block = environment.Block;
 const Map = environment.Map;
-const Texture = environment.Texture;
 const Textures = environment.Textures;
 const Sprite = environment.Sprite;
 const Sprites = environment.Sprites;
@@ -80,7 +79,7 @@ pub const App = struct {
 
         const input = try Input.init(allocator);
 
-        const camera = Camera.init(vector.zero, .{ 0, half_rot }, 1, 2, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
+        const camera = Camera.init(vector.zero, .{ 0, half_rot }, 1, 1.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
         const map = Map.empty;
         const textures = Textures.empty;
         const sprites = Sprites.empty;
