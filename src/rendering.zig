@@ -17,9 +17,8 @@ const f32_inf = main.f32_inf;
 
 pub fn render(app: *App) !void {
     try renderMap(app);
-    try renderSprites(app, false);
+    try renderSprites(app);
     try display(app);
-    try renderSprites(app, true);
 
     try app.window.updateSurface();
 }
@@ -100,21 +99,12 @@ fn display(app: *App) !void {
         }
     }
 }
-fn renderSprites(app: *App, displayed: bool) !void {
+fn renderSprites(app: *App) !void {
     std.mem.sort(Sprite, app.sprites.items, app, sortSprite);
 
     for (app.sprites.items) |sprite| {
-        if (sprite.display_directly != displayed) {
-            continue;
-        }
-
-        const current_buffer = switch (sprite.display_directly) {
-            true => &app.display_buffer,
-            false => &app.render_buffer,
-        };
-
-        const width = current_buffer.width;
-        const height = current_buffer.height;
+        const width = app.render_buffer.width;
+        const height = app.render_buffer.height;
 
         const pos_diff = sprite.pos - app.camera.pos;
         const dot = vector.dot(app.camera.forward, pos_diff);
@@ -135,10 +125,10 @@ fn renderSprites(app: *App, displayed: bool) !void {
         const sprite_width: usize = @trunc(@as(f32, @floatFromInt(sprite.width)) / dist);
         const sprite_height: usize = @trunc(@as(f32, @floatFromInt(sprite.height)) / dist);
 
-        try renderSprite(app, texture, sprite_x, sprite_y, sprite_width, sprite_height, dist, sprite.display_directly);
+        try renderSprite(app, texture, sprite_x, sprite_y, sprite_width, sprite_height, dist);
     }
 }
-fn renderSprite(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, dist: f32, display_directly: bool) !void {
+fn renderSprite(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, dist: f32) !void {
     @memset(app.render_threads[0..], false);
 
     const core_count = app.render_threads.len;
@@ -154,7 +144,7 @@ fn renderSprite(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, h
             }
         };
 
-        const thread = try Thread.spawn(.{}, renderSpriteThread, .{ app, texture, x, y, width, height, y0, y1, dist, display_directly, i });
+        const thread = try Thread.spawn(.{}, renderSpriteThread, .{ app, texture, x, y, width, height, y0, y1, dist, i });
         thread.detach();
     }
 
@@ -172,49 +162,33 @@ fn renderSprite(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, h
         }
     }
 }
-fn renderSpriteThread(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, y0: isize, y1: isize, dist: f32, display_directly: bool, index: usize) void {
-    const current_buffer = switch (display_directly) {
-        true => &app.display_buffer,
-        false => &app.render_buffer,
-    };
+fn renderSpriteThread(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, y0: isize, y1: isize, dist: f32, index: usize) void {
+    for (0..width) |sprite_x| {
+        var sprite_y = y0;
 
-    const width_ratio = @as(f32, @floatFromInt(app.render_buffer.width)) / @as(f32, @floatFromInt(current_buffer.width));
-    const height_ratio = @as(f32, @floatFromInt(app.render_buffer.height)) / @as(f32, @floatFromInt(current_buffer.height));
-
-    for (0..width) |screen_x| {
-        var screen_y = y0;
-
-        while (screen_y < y1) {
+        while (sprite_y < y1) {
             const perc_x =
-                @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
+                @as(f32, @floatFromInt(sprite_x)) / @as(f32, @floatFromInt(width));
             const perc_y =
-                @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
+                @as(f32, @floatFromInt(sprite_y)) / @as(f32, @floatFromInt(height));
 
             const color = texture.sample(perc_x, perc_y).?;
-            const corrected_color = switch (display_directly) {
-                true => [_]u8{ color[2], color[1], color[0], color[3] },
-                false => color,
-            };
 
-            if (corrected_color[3] != 255) {
-                continue;
-            }
+            const pos_x = x - @divTrunc(@as(isize, @intCast(width)), 2) + @as(isize, @intCast(sprite_x));
+            const pos_y = y - @divTrunc(@as(isize, @intCast(height)), 2) + @as(isize, @intCast(sprite_y));
 
-            const pos_x = x - @divTrunc(@as(isize, @intCast(width)), 2) + @as(isize, @intCast(screen_x));
-            const pos_y = y - @divTrunc(@as(isize, @intCast(height)), 2) + @as(isize, @intCast(screen_y));
-
-            if (pos_x >= 0 and pos_x < current_buffer.width and pos_y >= 0 and pos_y < current_buffer.height) {
-                const depth_x: usize = @trunc(@as(f32, @floatFromInt(pos_x)) * width_ratio);
-                const depth_y: usize = @trunc(@as(f32, @floatFromInt(pos_y)) * height_ratio);
-                const depth_index = utils.idx(depth_x, depth_y, app.render_buffer.width);
+            if (pos_x >= 0 and pos_x < app.render_buffer.width and pos_y >= 0 and pos_y < app.render_buffer.height) {
+                const screen_x: usize = @intCast(pos_x);
+                const screen_y: usize = @intCast(pos_y);
+                const depth_index = utils.idx(screen_x, screen_y, app.render_buffer.width);
                 const depth = app.depth_buffer[depth_index];
 
                 if (dist < depth) {
-                    current_buffer.setColor(@intCast(pos_x), @intCast(pos_y), corrected_color);
+                    app.render_buffer.setColor(screen_x, screen_y, color);
                 }
             }
 
-            screen_y += 1;
+            sprite_y += 1;
         }
     }
 

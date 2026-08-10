@@ -135,14 +135,18 @@ pub const App = struct {
     fn setupTextures(self: *App, allocator: Allocator) !void {
         const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);
         const baltazar = try loadTexture("assets/baltazar.png", allocator);
+        const untitled = try loadTexture("assets/Untitled.png", allocator);
 
         try self.textures.append(allocator, dirt);
         try self.textures.append(allocator, baltazar);
+        try self.textures.append(allocator, untitled);
     }
     fn setupSprites(self: *App, allocator: Allocator) !void {
-        const a = Sprite.init(.{ 7, 2, 1 }, 100, 100, 1, false);
+        const a = Sprite.init(.{ 5.5, 2, 0.5 }, 100, 100, 1);
+        const b = Sprite.init(.{ 5.5, 3.5, 0.5 }, 200, 60, 2);
 
         try self.sprites.append(allocator, a);
+        try self.sprites.append(allocator, b);
     }
     fn gameLoop(self: *App) void {
         while (self.running) {

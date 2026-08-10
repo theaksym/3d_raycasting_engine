@@ -35,15 +35,13 @@ pub const Sprite = struct {
     width: usize,
     height: usize,
     texture_id: usize,
-    display_directly: bool,
 
-    pub fn init(pos: vector.Vec3f, width: usize, height: usize, texture_id: usize, display_directly: bool) Sprite {
+    pub fn init(pos: vector.Vec3f, width: usize, height: usize, texture_id: usize) Sprite {
         return .{
             .pos = pos,
             .width = width,
             .height = height,
             .texture_id = texture_id,
-            .display_directly = display_directly,
         };
     }
 };
