@@ -10,6 +10,8 @@ const App = main.App;
 const Allocator = std.mem.Allocator;
 const Buffer = utils.Buffer;
 const Vec3f = vector.Vec3f;
+const Vec3i = vector.Vec3i;
+const Side = environment.Side;
 const Sprite = environment.Sprite;
 const Thread = std.Thread;
 
@@ -62,6 +64,45 @@ fn renderMap(app: *App) !void {
         }
     }
 }
+fn renderMapThread(app: *App, y0: usize, y1: usize, index: usize) void {
+    const width = app.render_buffer.width;
+    const height = app.render_buffer.height;
+
+    const plane_width = @as(Vec3f, @splat(@tan(app.camera.fov[0] / 2.0)));
+    const plane_height = @as(Vec3f, @splat(@tan(app.camera.fov[1] / 2.0)));
+
+    for (y0..y1) |screen_y| {
+        for (0..width) |screen_x| {
+            const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
+            const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
+
+            const plane_x = plane_width * @as(Vec3f, @splat(perc_x * 2 - 1));
+            const plane_y = plane_height * @as(Vec3f, @splat(perc_y * 2 - 1));
+
+            const target = app.camera.pos + app.camera.right * plane_x + app.camera.up * plane_y + app.camera.forward;
+            const dir = vector.normalize(target - app.camera.pos);
+
+            const ray = raycasting.RayData.init(app.camera.pos, dir, 20.0);
+
+            if (raycasting.cast_ray(ray, &app.test_map)) |result| {
+                const texture = &app.textures.items[result.block.block_type.textureId().?];
+
+                const color = sampleBlockTexture(texture, result.tex_coord[0], result.tex_coord[1], result.world_side);
+
+                app.render_buffer.setColor(screen_x, screen_y, color);
+
+                const depth_index = utils.idx(screen_x, screen_y, width);
+                app.depth_buffer[depth_index] = result.dist;
+            }
+
+            if (!app.running) {
+                return;
+            }
+        }
+    }
+
+    app.render_threads[index] = true;
+}
 fn display(app: *App) !void {
     @memset(app.render_threads[0..], false);
 
@@ -98,6 +139,28 @@ fn display(app: *App) !void {
             break;
         }
     }
+}
+fn displayThread(app: *App, y0: usize, y1: usize, index: usize) void {
+    const width = app.display_buffer.width;
+    const height = app.display_buffer.height;
+
+    for (y0..y1) |screen_y| {
+        for (0..width) |screen_x| {
+            const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
+            const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
+
+            const color = app.render_buffer.sample(perc_x, perc_y).?;
+            const corrected_color = [_]u8{ color[2], color[1], color[0], color[3] };
+
+            app.display_buffer.setColor(screen_x, screen_y, corrected_color);
+
+            if (!app.running) {
+                return;
+            }
+        }
+    }
+
+    app.render_threads[index] = true;
 }
 fn renderSprites(app: *App) !void {
     std.mem.sort(Sprite, app.sprites.items, app, sortSprite);
@@ -200,65 +263,6 @@ fn sortSprite(app: *App, lh: Sprite, rh: Sprite) bool {
 
     return dist1 > dist2;
 }
-fn renderMapThread(app: *App, y0: usize, y1: usize, index: usize) void {
-    const width = app.render_buffer.width;
-    const height = app.render_buffer.height;
-
-    const plane_width = @as(Vec3f, @splat(@tan(app.camera.fov[0] / 2.0)));
-    const plane_height = @as(Vec3f, @splat(@tan(app.camera.fov[1] / 2.0)));
-
-    for (y0..y1) |screen_y| {
-        for (0..width) |screen_x| {
-            const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
-            const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
-
-            const plane_x = plane_width * @as(Vec3f, @splat(perc_x * 2 - 1));
-            const plane_y = plane_height * @as(Vec3f, @splat(perc_y * 2 - 1));
-
-            const target = app.camera.pos + app.camera.right * plane_x + app.camera.up * plane_y + app.camera.forward;
-            const dir = vector.normalize(target - app.camera.pos);
-
-            const ray = raycasting.RayData.init(app.camera.pos, dir, 10.0);
-
-            if (raycasting.cast_ray(ray, &app.map)) |result| {
-                const texture = &app.textures.items[result.block.texture_id];
-                const color = sampleBlockTexture(texture, result.tex_coord[0], result.tex_coord[1], result.side);
-                app.render_buffer.setColor(screen_x, screen_y, color);
-
-                const depth_index = utils.idx(screen_x, screen_y, app.render_buffer.width);
-                app.depth_buffer[depth_index] = result.dist;
-            }
-
-            if (!app.running) {
-                return;
-            }
-        }
-    }
-
-    app.render_threads[index] = true;
-}
-fn displayThread(app: *App, y0: usize, y1: usize, index: usize) void {
-    const width = app.display_buffer.width;
-    const height = app.display_buffer.height;
-
-    for (y0..y1) |screen_y| {
-        for (0..width) |screen_x| {
-            const perc_x = @as(f32, @floatFromInt(screen_x)) / @as(f32, @floatFromInt(width));
-            const perc_y = @as(f32, @floatFromInt(screen_y)) / @as(f32, @floatFromInt(height));
-
-            const color = app.render_buffer.sample(perc_x, perc_y).?;
-            const corrected_color = [_]u8{ color[2], color[1], color[0], color[3] };
-
-            app.display_buffer.setColor(screen_x, screen_y, corrected_color);
-
-            if (!app.running) {
-                return;
-            }
-        }
-    }
-
-    app.render_threads[index] = true;
-}
 pub fn loadTexture(path: [:0]const u8, allocator: Allocator) !Buffer {
     const file = blk: {
         const temp = try sdl.image.loadFile(path);
@@ -286,4 +290,12 @@ pub fn sampleBlockTexture(buffer: *Buffer, perc_x: f32, perc_y: f32, side: envir
     const pos_x = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(one_width)) * perc_x)) + offset, 0, buffer.width - 1);
     const pos_y = std.math.clamp(@as(usize, @trunc(@as(f32, @floatFromInt(buffer.height)) * perc_y)), 0, buffer.height - 1);
     return buffer.getColor(pos_x, pos_y).?;
+}
+pub fn lightColor(color: [4]u8, t: f32) [4]u8 {
+    const r: u8 = @trunc(@as(f32, @floatFromInt(color[0])) * t);
+    const g: u8 = @trunc(@as(f32, @floatFromInt(color[1])) * t);
+    const b: u8 = @trunc(@as(f32, @floatFromInt(color[2])) * t);
+    const a = color[3];
+
+    return .{ r, g, b, a };
 }

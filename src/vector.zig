@@ -7,8 +7,23 @@ pub const Vec2f = @Vector(2, f32);
 pub const Vec3i = @Vector(3, i32);
 pub const Vec2i = @Vector(2, i32);
 
-pub const zero = Vec3f{ 0, 0, 0 };
-pub const one = Vec3f{ 1, 1, 1 };
+pub const zero_3f = Vec3f{ 0, 0, 0 };
+pub const one_3f = Vec3f{ 1, 1, 1 };
+pub const left_3f = Vec3f{ -1, 0, 0 };
+pub const right_3f = Vec3f{ 1, 0, 0 };
+pub const backward_3f = Vec3f{ 0, 0, -1 };
+pub const forward_3f = Vec3f{ 0, 0, 1 };
+pub const down_3f = Vec3f{ 0, -1, 0 };
+pub const up_3f = Vec3f{ 0, 1, 0 };
+
+pub const zero_3i = Vec3i{ 0, 0, 0 };
+pub const one_3i = Vec3i{ 1, 1, 1 };
+pub const left_3i = Vec3i{ -1, 0, 0 };
+pub const right_3i = Vec3i{ 1, 0, 0 };
+pub const backward_3i = Vec3i{ 0, 0, -1 };
+pub const forward_3i = Vec3i{ 0, 0, 1 };
+pub const down_3i = Vec3i{ 0, -1, 0 };
+pub const up_3i = Vec3i{ 0, 1, 0 };
 
 pub fn len(vec: Vec3f) f32 {
     const temp = vec * vec;
@@ -17,6 +32,9 @@ pub fn len(vec: Vec3f) f32 {
 pub fn lenSqrt(vec: Vec3f) f32 {
     const temp = vec * vec;
     return temp[0] + temp[1] + temp[2];
+}
+pub fn dist_vec3i(a: Vec3i, b: Vec3i) usize {
+    return @intCast(@abs(a[0] - b[0]) + @abs(a[1] - b[1]) + @abs(a[2] - b[2]));
 }
 pub fn normalize(vec: Vec3f) Vec3f {
     if (lenSqrt(vec) == 0) {
@@ -78,10 +96,28 @@ pub fn projectToScreen(cam: *main.Camera, pos: Vec3f, screen_width: usize, scree
     const screen_x: i32 = @as(i32, @intCast(screen_width / 2)) + offset_x;
     const screen_y: i32 = @as(i32, @intCast(screen_height / 2)) + offset_y;
 
-    return .{
-        screen_x,
-        screen_y,
-    };
+    return .{ screen_x, screen_y };
+}
+
+pub fn vecToIdx(vec: Vec3i, width: usize, height: usize) usize {
+    const x: usize = @intCast(vec[0]);
+    const y: usize = @intCast(vec[1]);
+    const z: usize = @intCast(vec[2]);
+
+    return x + width * (y + height * z);
+}
+pub fn idxToVec(i: usize, width: usize, height: usize) Vec3i {
+    const x = i % width;
+    const y = i / width % height;
+    const z = i / (width * height);
+
+    return .{ @intCast(x), @intCast(y), @intCast(z) };
+}
+pub fn abs(vec: Vec3i) Vec3i {
+    return @as(Vec3i, @intCast(@abs(vec)));
+}
+pub fn eq(a: Vec3i, b: Vec3i) bool {
+    return a[0] == b[0] and a[1] == b[1] and a[2] == b[2];
 }
 
 // tbh still thinking because a simd vec is quite large...

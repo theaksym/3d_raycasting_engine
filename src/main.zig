@@ -17,9 +17,12 @@ const Vec3i = vector.Vec3i;
 const Vec2i = vector.Vec2i;
 const Block = environment.Block;
 const Map = environment.Map;
+const TestMap = environment.TestMap;
 const Textures = environment.Textures;
 const Sprite = environment.Sprite;
 const Sprites = environment.Sprites;
+const Light = environment.Light;
+const Lights = environment.Lights;
 
 const loadTexture = rendering.loadTexture;
 
@@ -45,6 +48,7 @@ pub const App = struct {
 
     camera: Camera,
     map: Map,
+    test_map: TestMap,
     textures: Textures,
     sprites: Sprites,
 
@@ -63,7 +67,7 @@ pub const App = struct {
 
         try sdl.mouse.setWindowRelativeMode(window, true);
 
-        const fps_cap = sdl.extras.FramerateCapper(f32){ .mode = .{ .limited = 60 } };
+        const fps_cap = sdl.extras.FramerateCapper(f32){ .mode = .{ .limited = 180 } };
 
         const core_count = try std.Thread.getCpuCount();
         const render_threads = try allocator.alloc(bool, core_count);
@@ -79,8 +83,9 @@ pub const App = struct {
 
         const input = try Input.init(allocator);
 
-        const camera = Camera.init(vector.zero, .{ 0, half_rot }, 1, 1.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero);
+        const camera = Camera.init(.{ 0, 2, 0 }, .{ 0, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
         const map = Map.empty;
+        const test_map = TestMap.init(16, 16, 16, 60);
         const textures = Textures.empty;
         const sprites = Sprites.empty;
 
@@ -97,6 +102,7 @@ pub const App = struct {
 
             .camera = camera,
             .map = map,
+            .test_map = test_map,
             .textures = textures,
             .sprites = sprites,
         };
@@ -112,6 +118,7 @@ pub const App = struct {
         allocator.free(self.render_threads);
 
         self.map.deinit(allocator);
+        self.test_map.deinit(allocator);
 
         for (self.textures.items) |texture| {
             texture.deinit(allocator);
@@ -127,10 +134,17 @@ pub const App = struct {
         try self.setupMap(allocator);
         try self.setupTextures(allocator);
         try self.setupSprites(allocator);
-        self.gameLoop();
+        self.gameLoop(allocator);
     }
     fn setupMap(self: *App, allocator: Allocator) !void {
-        try self.map.put(allocator, .{ 5, 0, 0 }, .init(0));
+        // for (0..10) |x| {
+        //     for (0..10) |y| {
+        //         try self.map.put(allocator, .{ @as(i32, @intCast(x)) - 5, 0, @as(i32, @intCast(y)) - 5 }, .init(.Dirt));
+        //     }
+        // }
+
+        _ = self;
+        _ = allocator;
     }
     fn setupTextures(self: *App, allocator: Allocator) !void {
         const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);
@@ -148,14 +162,20 @@ pub const App = struct {
         try self.sprites.append(allocator, a);
         try self.sprites.append(allocator, b);
     }
-    fn gameLoop(self: *App) void {
+    fn gameLoop(self: *App, allocator: Allocator) void {
         while (self.running) {
             self.dt = self.fps_cap.delay();
 
             std.debug.print("FPS: {}\n", .{1 / self.dt});
 
             self.handleEvents() catch
-                std.debug.print("cant handle events!!!!!!!", .{});
+                std.debug.print("cant handle events!!!!!!!\n", .{});
+
+            self.streamMap(allocator) catch
+                std.debug.print("cant stream map!!!!!\n", .{});
+
+            self.test_map.update(allocator) catch
+                std.debug.print("cant update map !!!!!!!!!!\n", .{});
 
             self.camera.rotate(&self.input, self.dt);
             self.camera.move(&self.input, self.dt);
@@ -179,6 +199,32 @@ pub const App = struct {
             }
 
             self.input.step(event);
+        }
+    }
+    fn streamMap(self: *App, allocator: Allocator) !void {
+        const chunk = try self.test_map.chunkAt(allocator, @as(Vec3i, @trunc(self.camera.pos)));
+
+        const width: i32 = @intCast(self.test_map.chunk_width);
+        const height: i32 = @intCast(self.test_map.chunk_height);
+        const length: i32 = @intCast(self.test_map.chunk_length);
+
+        const positions = [_]Vec3i{
+            chunk.pos + Vec3i{ -1, 0, 0 },
+            chunk.pos + Vec3i{ 0, 0, -1 },
+            chunk.pos + Vec3i{ -1, 0, -1 },
+
+            chunk.pos + Vec3i{ width, 0, 0 },
+            chunk.pos + Vec3i{ 0, 0, length },
+            chunk.pos + Vec3i{ width, 0, length },
+
+            chunk.pos + Vec3i{ -1, 0, length },
+            chunk.pos + Vec3i{ width, 0, -1 },
+        };
+
+        for (positions) |position| {
+            _ = try self.test_map.generateChunk(allocator, position);
+            _ = try self.test_map.generateChunk(allocator, position + Vec3i{ 0, height, 0 });
+            _ = try self.test_map.generateChunk(allocator, position + Vec3i{ 0, -1, 0 });
         }
     }
 };
@@ -219,34 +265,34 @@ pub const Camera = struct {
         self.forward = dir;
     }
     pub fn move(self: *Camera, input: *Input, dt: f32) void {
-        var x_multiplier = vector.zero;
+        var x_multiplier = vector.zero_3f;
 
         if (input.keyDown(.d)) {
-            x_multiplier += vector.one;
+            x_multiplier += vector.one_3f;
         }
 
         if (input.keyDown(.a)) {
-            x_multiplier -= vector.one;
+            x_multiplier -= vector.one_3f;
         }
 
-        var y_multiplier = vector.zero;
+        var y_multiplier = vector.zero_3f;
 
         if (input.keyDown(.e)) {
-            y_multiplier += vector.one;
+            y_multiplier += vector.one_3f;
         }
 
         if (input.keyDown(.q)) {
-            y_multiplier -= vector.one;
+            y_multiplier -= vector.one_3f;
         }
 
-        var z_multiplier = vector.zero;
+        var z_multiplier = vector.zero_3f;
 
         if (input.keyDown(.w)) {
-            z_multiplier += vector.one;
+            z_multiplier += vector.one_3f;
         }
 
         if (input.keyDown(.s)) {
-            z_multiplier -= vector.one;
+            z_multiplier -= vector.one_3f;
         }
 
         const right = vector.normalize(Vec3f{ self.right[0], 0, self.right[2] });

@@ -2,16 +2,22 @@ const std = @import("std");
 const vector = @import("vector.zig");
 const environment = @import("environment.zig");
 
+const Allocator = std.mem.Allocator;
 const Map = environment.Map;
+const TestMap = environment.TestMap;
 const Block = environment.Block;
 const Side = environment.Side;
+const Vec3f = vector.Vec3f;
+const Vec2f = vector.Vec2f;
+const Vec3i = vector.Vec3i;
+const Vec2i = vector.Vec2i;
 
 pub const RayData = struct {
-    origin: vector.Vec3f,
-    dir: vector.Vec3f,
+    origin: Vec3f,
+    dir: Vec3f,
     max_dist: f32,
 
-    pub fn init(origin: vector.Vec3f, dir: vector.Vec3f, max_dist: f32) RayData {
+    pub fn init(origin: Vec3f, dir: Vec3f, max_dist: f32) RayData {
         return .{
             .origin = origin,
             .dir = dir,
@@ -21,26 +27,28 @@ pub const RayData = struct {
 };
 
 pub const RayResult = struct {
-    hit: vector.Vec3f,
-    cell: vector.Vec3i,
+    hit: Vec3f,
+    hit_fract: Vec3f,
+    cell: Vec3i,
     dist: f32,
-    side: Side,
-    tex_coord: vector.Vec2f,
+    world_side: Side,
+    tex_coord: Vec2f,
     block: *Block,
 
-    pub fn init(hit: vector.Vec3f, cell: vector.Vec3i, dist: f32, side: Side, tex_coord: vector.Vec2f, block: *Block) RayResult {
+    pub fn init(hit: Vec3f, hit_fract: Vec3f, cell: Vec3i, dist: f32, world_side: Side, tex_coord: Vec2f, block: *Block) RayResult {
         return .{
             .hit = hit,
+            .hit_fract = hit_fract,
             .cell = cell,
             .dist = dist,
-            .side = side,
+            .world_side = world_side,
             .tex_coord = tex_coord,
             .block = block,
         };
     }
 };
 
-pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
+pub fn cast_ray(ray: RayData, map: *TestMap) ?RayResult {
     const step = blk: {
         const x: f32 = a: {
             if (ray.dir[0] != 0) {
@@ -66,7 +74,7 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
             }
         };
 
-        break :blk vector.Vec3f{ x, y, z };
+        break :blk Vec3f{ x, y, z };
     };
 
     const dir = blk: {
@@ -92,10 +100,10 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
             }
         };
 
-        break :blk vector.Vec3i{ x, y, z };
+        break :blk Vec3i{ x, y, z };
     };
 
-    var cell: vector.Vec3i = @floor(ray.origin);
+    var cell: Vec3i = @floor(ray.origin);
 
     var dist_3d = blk: {
         const x = a: {
@@ -122,12 +130,12 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
             }
         };
 
-        break :blk vector.Vec3f{ x, y, z };
+        break :blk Vec3f{ x, y, z };
     };
 
     var dist: f32 = 0.0;
 
-    var side = Side.Right;
+    var world_side = Side.Right;
 
     while (dist < ray.max_dist) {
         if (dist_3d[0] < dist_3d[1]) {
@@ -137,9 +145,9 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
                 dist_3d[0] += step[0];
 
                 if (dir[0] > 0) {
-                    side = .Left;
+                    world_side = .Left;
                 } else {
-                    side = .Right;
+                    world_side = .Right;
                 }
             } else {
                 cell[2] += dir[2];
@@ -147,9 +155,9 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
                 dist_3d[2] += step[2];
 
                 if (dir[2] > 0) {
-                    side = .Back;
+                    world_side = .Back;
                 } else {
-                    side = .Front;
+                    world_side = .Front;
                 }
             }
         } else {
@@ -159,9 +167,9 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
                 dist_3d[1] += step[1];
 
                 if (dir[1] > 0) {
-                    side = .Bottom;
+                    world_side = .Bottom;
                 } else {
-                    side = .Top;
+                    world_side = .Top;
                 }
             } else {
                 cell[2] += dir[2];
@@ -169,38 +177,36 @@ pub fn cast_ray(ray: RayData, map: *Map) ?RayResult {
                 dist_3d[2] += step[2];
 
                 if (dir[2] > 0) {
-                    side = .Back;
+                    world_side = .Back;
                 } else {
-                    side = .Front;
+                    world_side = .Front;
                 }
             }
         }
 
-        if (map.getPtr(cell)) |block| {
+        const block = map.blockAtNoAlloc(cell) orelse return null;
+
+        if (block.block_type != .Empty) {
             const hit = ray.origin + ray.dir * @as(vector.Vec3f, @splat(dist));
 
-            const tex_coord = blk: {
-                const x = @as(f32, @floatFromInt(cell[0] + 1)) - hit[0];
-                const y = @as(f32, @floatFromInt(cell[1] + 1)) - hit[1];
-                const z = @as(f32, @floatFromInt(cell[2] + 1)) - hit[2];
+            const hit_fract = Vec3f{ @as(f32, @floatFromInt(cell[0] + 1)) - hit[0], @as(f32, @floatFromInt(cell[1] + 1)) - hit[1], @as(f32, @floatFromInt(cell[2] + 1)) - hit[2] };
 
-                // switch (side) {
-                //     .Left, .Right => break :blk vector.Vec2f{ z, y },
-                //     .Back, .Front => break :blk vector.Vec2f{ x, y },
-                //     .Bottom, .Top => break :blk vector.Vec2f{ x, z },
-                // }
-
-                switch (side) {
-                    .Left => break :blk vector.Vec2f{ 1 - z, y },
-                    .Right => break :blk vector.Vec2f{ z, y },
-                    .Back => break :blk vector.Vec2f{ x, y },
-                    .Front => break :blk vector.Vec2f{ 1 - x, y },
-                    .Bottom => break :blk vector.Vec2f{ 1 - x, z },
-                    .Top => break :blk vector.Vec2f{ x, z },
-                }
+            const tex_coord = switch (world_side) {
+                .Left => Vec2f{ 1 - hit_fract[2], hit_fract[1] },
+                .Right => Vec2f{ hit_fract[2], hit_fract[1] },
+                .Back => Vec2f{ hit_fract[0], hit_fract[1] },
+                .Front => Vec2f{ 1 - hit_fract[0], hit_fract[1] },
+                .Bottom => Vec2f{ 1 - hit_fract[0], hit_fract[2] },
+                .Top => Vec2f{ hit_fract[0], hit_fract[2] },
             };
 
-            const result = RayResult.init(hit, cell, dist, side, tex_coord, block);
+            // id like to soon implement block rotation
+            // so they wouldnt always face up, but could be sideways etc
+            // my last attempt was switch'ing to get the side and tex coord right
+            // but it failed
+            // i think about just rotating the whole raycast result to get the local data
+
+            const result = RayResult.init(hit, hit_fract, cell, dist, world_side, tex_coord, block);
             return result;
         }
     }
