@@ -17,7 +17,6 @@ const Vec3i = vector.Vec3i;
 const Vec2i = vector.Vec2i;
 const Block = environment.Block;
 const Map = environment.Map;
-const TestMap = environment.TestMap;
 const Textures = environment.Textures;
 const Sprite = environment.Sprite;
 const Sprites = environment.Sprites;
@@ -33,6 +32,8 @@ const quart_rot = half_rot / 2.0;
 pub const f32_inf = std.math.inf(f32);
 
 pub const App = struct {
+    const Self = @This();
+
     running: bool = true,
 
     init_flags: sdl.InitFlags,
@@ -48,11 +49,10 @@ pub const App = struct {
 
     camera: Camera,
     map: Map,
-    test_map: TestMap,
     textures: Textures,
     sprites: Sprites,
 
-    pub fn init(allocator: Allocator) !App {
+    pub fn init(allocator: Allocator) !Self {
         const init_flags = sdl.InitFlags{ .video = true };
 
         try sdl.init(init_flags);
@@ -83,9 +83,8 @@ pub const App = struct {
 
         const input = try Input.init(allocator);
 
-        const camera = Camera.init(.{ 0, 2, 0 }, .{ 0, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
-        const map = Map.empty;
-        const test_map = TestMap.init(16, 16, 16, 60);
+        const camera = Camera.init(.{ 5.1, 5.1, 0.1 }, .{ quart_rot, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
+        const test_map = try Map.init(allocator, 16);
         const textures = Textures.empty;
         const sprites = Sprites.empty;
 
@@ -101,13 +100,12 @@ pub const App = struct {
             .input = input,
 
             .camera = camera,
-            .map = map,
-            .test_map = test_map,
+            .map = test_map,
             .textures = textures,
             .sprites = sprites,
         };
     }
-    pub fn deinit(self: *App, allocator: Allocator) void {
+    pub fn deinit(self: *Self, allocator: Allocator) void {
         sdl.mouse.setWindowRelativeMode(self.window, false) catch
             std.debug.print("cant disable relative mode !!!", .{});
 
@@ -118,11 +116,9 @@ pub const App = struct {
         allocator.free(self.render_threads);
 
         self.map.deinit(allocator);
-        self.test_map.deinit(allocator);
 
-        for (self.textures.items) |texture| {
+        for (self.textures.items) |texture|
             texture.deinit(allocator);
-        }
 
         self.textures.deinit(allocator);
         self.sprites.deinit(allocator);
@@ -130,23 +126,20 @@ pub const App = struct {
         sdl.quit(self.init_flags);
         sdl.shutdown();
     }
-    pub fn start(self: *App, allocator: Allocator) !void {
-        try self.setupMap(allocator);
+    pub fn start(self: *Self, allocator: Allocator) !void {
+        try self.setupMap();
         try self.setupTextures(allocator);
         try self.setupSprites(allocator);
-        self.gameLoop(allocator);
+        self.gameLoop();
     }
-    fn setupMap(self: *App, allocator: Allocator) !void {
-        // for (0..10) |x| {
-        //     for (0..10) |y| {
-        //         try self.map.put(allocator, .{ @as(i32, @intCast(x)) - 5, 0, @as(i32, @intCast(y)) - 5 }, .init(.Dirt));
-        //     }
-        // }
+    fn setupMap(self: *Self) !void {
+        // self.map.set(.{ 5, 5, 5 }, .init(.Dirt));
 
-        _ = self;
-        _ = allocator;
+        for (4..12) |x|
+            for (4..12) |z|
+                self.map.set(.{ @intCast(x), 5, @intCast(z) }, .init(.Dirt));
     }
-    fn setupTextures(self: *App, allocator: Allocator) !void {
+    fn setupTextures(self: *Self, allocator: Allocator) !void {
         const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);
         const baltazar = try loadTexture("assets/baltazar.png", allocator);
         const untitled = try loadTexture("assets/Untitled.png", allocator);
@@ -155,14 +148,14 @@ pub const App = struct {
         try self.textures.append(allocator, baltazar);
         try self.textures.append(allocator, untitled);
     }
-    fn setupSprites(self: *App, allocator: Allocator) !void {
-        const a = Sprite.init(.{ 5.5, 2, 0.5 }, 100, 100, 1);
-        const b = Sprite.init(.{ 5.5, 3.5, 0.5 }, 200, 60, 2);
+    fn setupSprites(self: *Self, allocator: Allocator) !void {
+        const a = Sprite.init(.{ 5.5, 2, 0.5 }, 200, 200, 1);
+        const b = Sprite.init(.{ 5.5, 3.5, 0.5 }, 400, 120, 2);
 
         try self.sprites.append(allocator, a);
         try self.sprites.append(allocator, b);
     }
-    fn gameLoop(self: *App, allocator: Allocator) void {
+    fn gameLoop(self: *Self) void {
         while (self.running) {
             self.dt = self.fps_cap.delay();
 
@@ -170,12 +163,6 @@ pub const App = struct {
 
             self.handleEvents() catch
                 std.debug.print("cant handle events!!!!!!!\n", .{});
-
-            self.streamMap(allocator) catch
-                std.debug.print("cant stream map!!!!!\n", .{});
-
-            self.test_map.update(allocator) catch
-                std.debug.print("cant update map !!!!!!!!!!\n", .{});
 
             self.camera.rotate(&self.input, self.dt);
             self.camera.move(&self.input, self.dt);
@@ -190,7 +177,7 @@ pub const App = struct {
             self.input.endStep();
         }
     }
-    fn handleEvents(self: *App) !void {
+    fn handleEvents(self: *Self) !void {
         while (sdl.events.poll()) |event| {
             switch (event) {
                 .quit => self.running = false,
@@ -201,34 +188,10 @@ pub const App = struct {
             self.input.step(event);
         }
     }
-    fn streamMap(self: *App, allocator: Allocator) !void {
-        const chunk = try self.test_map.chunkAt(allocator, @as(Vec3i, @trunc(self.camera.pos)));
-
-        const width: i32 = @intCast(self.test_map.chunk_width);
-        const height: i32 = @intCast(self.test_map.chunk_height);
-        const length: i32 = @intCast(self.test_map.chunk_length);
-
-        const positions = [_]Vec3i{
-            chunk.pos + Vec3i{ -1, 0, 0 },
-            chunk.pos + Vec3i{ 0, 0, -1 },
-            chunk.pos + Vec3i{ -1, 0, -1 },
-
-            chunk.pos + Vec3i{ width, 0, 0 },
-            chunk.pos + Vec3i{ 0, 0, length },
-            chunk.pos + Vec3i{ width, 0, length },
-
-            chunk.pos + Vec3i{ -1, 0, length },
-            chunk.pos + Vec3i{ width, 0, -1 },
-        };
-
-        for (positions) |position| {
-            _ = try self.test_map.generateChunk(allocator, position);
-            _ = try self.test_map.generateChunk(allocator, position + Vec3i{ 0, height, 0 });
-            _ = try self.test_map.generateChunk(allocator, position + Vec3i{ 0, -1, 0 });
-        }
-    }
 };
 pub const Camera = struct {
+    const Self = @This();
+
     pos: Vec3f,
     rot: Vec2f,
 
@@ -241,7 +204,7 @@ pub const Camera = struct {
     up: Vec3f = .{ 0, 0, 0 },
     forward: Vec3f = .{ 0, 0, 0 },
 
-    pub fn init(pos: Vec3f, rot: Vec2f, rot_speed: f32, move_speed: f32, fov: Vec2f, offset: Vec3f) Camera {
+    pub fn init(pos: Vec3f, rot: Vec2f, rot_speed: f32, move_speed: f32, fov: Vec2f, offset: Vec3f) Self {
         return .{
             .pos = pos,
             .rot = rot,
@@ -251,7 +214,7 @@ pub const Camera = struct {
             .offset = offset,
         };
     }
-    pub fn rotate(self: *Camera, input: *Input, dt: f32) void {
+    pub fn rotate(self: *Self, input: *Input, dt: f32) void {
         const delta_x = input.mouse_delta[0] * self.rot_speed * dt;
         const delta_y = input.mouse_delta[1] * self.rot_speed * dt;
 
@@ -264,7 +227,7 @@ pub const Camera = struct {
         self.up = vector.normalize(vector.cross(dir, self.right));
         self.forward = dir;
     }
-    pub fn move(self: *Camera, input: *Input, dt: f32) void {
+    pub fn move(self: *Self, input: *Input, dt: f32) void {
         var x_multiplier = vector.zero_3f;
 
         if (input.keyDown(.d)) {

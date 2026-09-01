@@ -80,14 +80,21 @@ fn renderMapThread(app: *App, y0: usize, y1: usize, index: usize) void {
             const plane_y = plane_height * @as(Vec3f, @splat(perc_y * 2 - 1));
 
             const target = app.camera.pos + app.camera.right * plane_x + app.camera.up * plane_y + app.camera.forward;
+
             const dir = vector.normalize(target - app.camera.pos);
+            // const dir = target - app.camera.pos;
 
-            const ray = raycasting.RayData.init(app.camera.pos, dir, 20.0);
+            const ray = raycasting.RayData.init(app.camera.pos, dir, 64.0);
 
-            if (raycasting.cast_ray(ray, &app.test_map)) |result| {
+            // old: 34fps
+            // new: 27fps
+
+            if (raycasting.castRayOld(ray, &app.map)) |result| {
+                // if (raycasting.castRayNew(ray, &app.map)) |result| {
                 const texture = &app.textures.items[result.block.block_type.textureId().?];
-
                 const color = sampleBlockTexture(texture, result.tex_coord[0], result.tex_coord[1], result.world_side);
+
+                // const color = [4]u8{ 255, 0, 0, 255 };
 
                 app.render_buffer.setColor(screen_x, screen_y, color);
 
@@ -95,9 +102,8 @@ fn renderMapThread(app: *App, y0: usize, y1: usize, index: usize) void {
                 app.depth_buffer[depth_index] = result.dist;
             }
 
-            if (!app.running) {
+            if (!app.running)
                 return;
-            }
         }
     }
 
@@ -130,14 +136,12 @@ fn display(app: *App) !void {
         var done: u8 = 0;
 
         for (app.render_threads) |value| {
-            if (value) {
+            if (value)
                 done += 1;
-            }
         }
 
-        if (done == core_count) {
+        if (done == core_count)
             break;
-        }
     }
 }
 fn displayThread(app: *App, y0: usize, y1: usize, index: usize) void {
@@ -154,9 +158,8 @@ fn displayThread(app: *App, y0: usize, y1: usize, index: usize) void {
 
             app.display_buffer.setColor(screen_x, screen_y, corrected_color);
 
-            if (!app.running) {
+            if (!app.running)
                 return;
-            }
         }
     }
 
@@ -172,9 +175,8 @@ fn renderSprites(app: *App) !void {
         const pos_diff = sprite.pos - app.camera.pos;
         const dot = vector.dot(app.camera.forward, pos_diff);
 
-        if (dot < 0.1) {
+        if (dot < 0.1)
             continue;
-        }
 
         const texture = &app.textures.items[sprite.texture_id];
 
@@ -215,14 +217,12 @@ fn renderSprite(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, h
         var done: u8 = 0;
 
         for (app.render_threads) |value| {
-            if (value) {
+            if (value)
                 done += 1;
-            }
         }
 
-        if (done == core_count) {
+        if (done == core_count)
             break;
-        }
     }
 }
 fn renderSpriteThread(app: *App, texture: *Buffer, x: isize, y: isize, width: usize, height: usize, y0: isize, y1: isize, dist: f32, index: usize) void {
@@ -246,9 +246,8 @@ fn renderSpriteThread(app: *App, texture: *Buffer, x: isize, y: isize, width: us
                 const depth_index = utils.idx(screen_x, screen_y, app.render_buffer.width);
                 const depth = app.depth_buffer[depth_index];
 
-                if (dist < depth) {
+                if (dist < depth)
                     app.render_buffer.setColor(screen_x, screen_y, color);
-                }
             }
 
             sprite_y += 1;

@@ -10,215 +10,206 @@ const Vec3f = vector.Vec3f;
 const Vec2f = vector.Vec2f;
 const Vec3i = vector.Vec3i;
 const Vec2i = vector.Vec2i;
-const Chunks = std.ArrayList(Chunk);
+const Vec3u = vector.Vec3u;
+const Vec2u = vector.Vec2u;
 
-pub const Map = std.AutoHashMapUnmanaged(Vec3i, Block);
-
-pub const TestMap = struct {
+pub const Map = struct {
     const Self = @This();
 
-    chunks: Chunks,
-    to_remove: std.ArrayList(usize),
+    size: usize,
+    chunk: Chunk,
+    blocks: []Block,
 
-    chunk_width: usize,
-    chunk_height: usize,
-    chunk_length: usize,
+    max_depth: usize,
 
-    max_chunk_life: usize,
+    pub fn init(allocator: Allocator, size: usize) !Self {
+        const chunk = try Chunk.init(allocator, vector.zero_3u, @splat(size));
+        const blocks = try allocator.alloc(Block, std.math.pow(usize, size, 3));
+        @memset(blocks[0..], .init(.Empty));
 
-    pub fn init(chunk_width: usize, chunk_height: usize, chunk_length: usize, max_chunk_life: usize) Self {
+        const max_depth: usize = @trunc(@sqrt(@as(f32, @floatFromInt(size))) + 1);
+
         return .{
-            .chunks = .empty,
-            .to_remove = .empty,
-            .chunk_width = chunk_width,
-            .chunk_height = chunk_height,
-            .chunk_length = chunk_length,
-            .max_chunk_life = max_chunk_life,
+            .size = size,
+            .chunk = chunk,
+            .blocks = blocks,
+
+            .max_depth = max_depth,
         };
     }
-    pub fn update(self: *Self, allocator: Allocator) !void {
-        self.to_remove.clearRetainingCapacity();
-
-        for (0..self.chunks.items.len) |i| {
-            const chunk = &self.chunks.items[i];
-            chunk.life += 1;
-            std.debug.print("{}\n", .{chunk.life});
-
-            if (chunk.life > self.max_chunk_life) {
-                chunk.deinit(allocator);
-                try self.to_remove.append(allocator, i);
-                continue;
-            }
-        }
-
-        self.chunks.orderedRemoveMany(self.to_remove.items);
-    }
-    pub fn blockAt(self: *Self, allocator: Allocator, pos: Vec3i) !*Block {
-        for (self.chunks.items) |*chunk| {
-            if (!chunk.contains(pos)) {
-                continue;
-            }
-
-            const rel = vector.abs(chunk.pos - pos);
-            return chunk.at(rel);
-        }
-
-        const chunk = try self.generateChunk(allocator, pos);
-        return chunk.at(pos);
-    }
-    pub fn blockAtNoAlloc(self: *Self, pos: Vec3i) ?*Block {
-        for (self.chunks.items) |*chunk| {
-            if (!chunk.contains(pos)) {
-                continue;
-            }
-
-            const rel = vector.abs(chunk.pos - pos);
-            return chunk.at(rel);
-        }
-
-        // const chunk = &self.chunks.items[self.chunks.items.len - 1];
-
-        // if (chunk.contains(pos)) {
-        //     return chunk.at(pos);
-        // }
-
-        return null;
-    }
-    pub fn containsChunk(self: *Self, pos: Vec3i) bool {
-        for (self.chunks.items) |*chunk| {
-            if (vector.eq(chunk.pos, pos)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-    pub fn chunkAt(self: *Self, allocator: Allocator, pos: Vec3i) !*Chunk {
-        for (self.chunks.items) |*chunk| {
-            if (chunk.contains(pos)) {
-                return chunk;
-            }
-        }
-
-        const chunk = try self.generateChunk(allocator, pos);
-        return chunk;
-    }
-    pub fn chunkAtNoAlloc(self: *Self, pos: Vec3i) ?*Chunk {
-        for (self.chunks.items) |*chunk| {
-            if (chunk.contains(pos)) {
-                return chunk;
-            }
-        }
-
-        return null;
-    }
-    pub fn generateChunk(self: *Self, allocator: Allocator, pos: Vec3i) !*Chunk {
-        // will add world gen ofc
-        // but for now just a template
-
-        const chunk_size = Vec3i{ @intCast(self.chunk_width), @intCast(self.chunk_height), @intCast(self.chunk_length) };
-        const chunk_size_f: Vec3f = @floatFromInt(chunk_size);
-        const chunk_pos: Vec3i = @trunc(@floor(@as(Vec3f, @floatFromInt(pos)) / chunk_size_f) * chunk_size_f);
-
-        if (self.chunkAtNoAlloc(chunk_pos)) |chunk| {
-            return chunk;
-        }
-
-        std.debug.print("{}\n", .{chunk_pos});
-        var chunk = try self.createChunk(allocator, chunk_pos);
-
-        if (chunk.pos[1] == 0) {
-            for (0..chunk.width) |x| {
-                for (0..chunk.length) |z| {
-                    const block = chunk.at(.{ @intCast(x), 0, @intCast(z) });
-                    block.*.block_type = .Dirt;
-                }
-            }
-        }
-
-        return chunk;
-    }
-    pub fn createChunk(self: *Self, allocator: Allocator, pos: Vec3i) !*Chunk {
-        const chunk = try Chunk.init(allocator, pos, self.chunk_width, self.chunk_height, self.chunk_length);
-        try self.chunks.append(allocator, chunk);
-        return &self.chunks.items[self.chunks.items.len - 1];
-    }
     pub fn deinit(self: *Self, allocator: Allocator) void {
-        for (self.chunks.items) |*chunk| {
-            chunk.deinit(allocator);
-        }
+        self.chunk.deinit(allocator);
 
-        self.chunks.deinit(allocator);
-        self.to_remove.deinit(allocator);
+        allocator.free(self.blocks);
+    }
+    pub fn blockAt(self: *Self, pos: Vec3u) *Block {
+        const index = vector.vecToIdx(pos, self.size, self.size);
+        return &self.blocks[index];
+    }
+    pub fn chunkAt(self: *Self, pos: Vec3u) *Chunk {
+        return self.chunk.at(pos);
+    }
+    pub fn chunkAtDepth(self: *Self, pos: Vec3u, depth: usize) *Chunk {
+        var current: usize = 0;
+
+        return self.chunk.atDepth(pos, &current, depth);
+    }
+    pub fn inBounds(self: *Self, pos: Vec3i) bool {
+        return pos[0] >= 0 and pos[0] < self.size and
+            pos[1] >= 0 and pos[1] < self.size and
+            pos[2] >= 0 and pos[2] < self.size;
+    }
+    pub fn set(self: *Self, pos: Vec3u, block: Block) void {
+        self.blockAt(pos).* = block;
+
+        for (0..self.max_depth) |i| {
+            self.chunkAtDepth(pos, i).empty = false;
+
+            if (pos[0] < self.size + 1)
+                self.chunkAtDepth(.{ pos[0] + 1, pos[1], pos[2] }, i).empty = false;
+
+            if (pos[1] < self.size + 1)
+                self.chunkAtDepth(.{ pos[0], pos[1] + 1, pos[2] }, i).empty = false;
+
+            if (pos[2] < self.size + 1)
+                self.chunkAtDepth(.{ pos[0], pos[1], pos[2] + 1 }, i).empty = false;
+        }
     }
 };
 pub const Chunk = struct {
     const Self = @This();
 
-    pos: Vec3i,
+    start: Vec3u,
+    end: Vec3u,
 
-    width: usize,
-    height: usize,
-    length: usize,
+    children: []Chunk,
 
-    blocks: []Block,
+    leaf: bool,
+    empty: bool = true,
 
-    life: usize = 0,
+    max_depth: usize,
 
-    pub fn init(allocator: Allocator, pos: Vec3i, width: usize, height: usize, length: usize) !Self {
-        var blocks = try allocator.alloc(Block, width * height * length);
-        @memset(blocks[0..], .init(.Empty));
+    pub fn init(allocator: Allocator, start: Vec3u, end: Vec3u) !Self {
+        const children = try allocator.alloc(Self, 8);
+
+        const size = end - start;
+        const single = vector.eq_u(size, vector.one_3u);
+
+        const max_depth: usize = @trunc(@sqrt(@as(f32, @floatFromInt(size[0]))) + 1);
+
+        if (!single) {
+            for (0..8) |i| {
+                const pos = vector.idxToVec(i, 2, 2);
+
+                const chunk_size = size / vector.two_3u;
+                const chunk_start = start + pos * chunk_size;
+                const chunk_end = chunk_start + chunk_size;
+
+                const chunk = try Self.init(allocator, chunk_start, chunk_end);
+                children[i] = chunk;
+            }
+        }
 
         return .{
-            .pos = pos,
+            .start = start,
+            .end = end,
 
-            .width = width,
-            .height = height,
-            .length = length,
+            .children = children,
+            .leaf = single,
 
-            .blocks = blocks,
+            .max_depth = max_depth,
         };
     }
-    pub fn contains(self: *Self, pos: Vec3i) bool {
-        // self.life = 0;
-
-        const min_x = self.pos[0];
-        const max_x = self.pos[0] + @as(i32, @intCast(self.width));
-        const min_y = self.pos[1];
-        const max_y = self.pos[1] + @as(i32, @intCast(self.height));
-        const min_z = self.pos[2];
-        const max_z = self.pos[2] + @as(i32, @intCast(self.length));
-
-        return pos[0] >= min_x and pos[0] < max_x and pos[1] >= min_y and pos[1] < max_y and pos[2] >= min_z and pos[2] < max_z;
-    }
-    pub fn at(self: *Self, pos: Vec3i) *Block {
-        self.life = 0;
-
-        const index = vector.vecToIdx(pos, self.width, self.height);
-        return &self.blocks[index];
-    }
     pub fn deinit(self: *Self, allocator: Allocator) void {
-        allocator.free(self.blocks);
+        if (!self.leaf)
+            for (self.children) |*child|
+                child.deinit(allocator);
+
+        allocator.free(self.children);
+    }
+    pub fn at(self: *Self, pos: Vec3u) *Self {
+        switch (self.leaf) {
+            true => return self,
+            false => {
+                const middle = (self.start + self.end) / vector.two_3u;
+
+                var check_pos = vector.zero_3u;
+
+                if (pos[0] >= middle[0])
+                    check_pos[0] = 1;
+
+                if (pos[1] >= middle[1])
+                    check_pos[1] = 1;
+
+                if (pos[2] >= middle[2])
+                    check_pos[2] = 1;
+
+                const index = vector.vecToIdx(check_pos, 2, 2);
+
+                return &self.children[index];
+            },
+        }
+    }
+    pub fn atDepth(self: *Self, pos: Vec3u, current: *usize, depth: usize) *Self {
+        current.* += 1;
+
+        if (current.* > depth)
+            return self;
+
+        switch (self.leaf) {
+            true => return self,
+            false => {
+                const middle = (self.start + self.end) / vector.two_3u;
+
+                var check_pos = vector.zero_3u;
+
+                if (pos[0] >= middle[0])
+                    check_pos[0] = 1;
+
+                if (pos[1] >= middle[1])
+                    check_pos[1] = 1;
+
+                if (pos[2] >= middle[2])
+                    check_pos[2] = 1;
+
+                const index = vector.vecToIdx(check_pos, 2, 2);
+
+                return self.children[index].atDepth(pos, current, depth);
+            },
+        }
+    }
+    pub fn inBounds(self: *Self, pos: Vec3i) bool {
+        return pos[0] >= self.start[0] and pos[0] < self.end[0] and
+            pos[1] >= self.start[1] and pos[1] < self.end[1] and
+            pos[2] >= self.start[2] and pos[2] < self.end[2];
+    }
+    pub fn getPos(self: *Self) Vec3u {
+        return (self.start + self.end) / vector.two_3u;
+    }
+    pub fn getSize(self: *Self) Vec3u {
+        return self.end - self.start;
     }
 };
-
 pub const BlockType = enum {
+    const Self = @This();
+
     Empty,
     Dirt,
 
-    pub fn textureId(self: BlockType) ?usize {
-        if (self == .Empty) {
+    pub fn textureId(self: Self) ?usize {
+        if (self == .Empty)
             return null;
-        }
 
         return @intFromEnum(self) - 1;
     }
 };
 
 pub const Block = struct {
+    const Self = @This();
+
     block_type: BlockType,
 
-    pub fn init(block_type: BlockType) Block {
+    pub fn init(block_type: BlockType) Self {
         return .{
             .block_type = block_type,
         };
@@ -237,12 +228,14 @@ pub const Side = enum {
 pub const Textures = std.ArrayList(Buffer);
 
 pub const Sprite = struct {
+    const Self = @This();
+
     pos: Vec3f,
     width: usize,
     height: usize,
     texture_id: usize,
 
-    pub fn init(pos: Vec3f, width: usize, height: usize, texture_id: usize) Sprite {
+    pub fn init(pos: Vec3f, width: usize, height: usize, texture_id: usize) Self {
         return .{
             .pos = pos,
             .width = width,

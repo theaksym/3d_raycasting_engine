@@ -5,6 +5,8 @@ const Allocator = std.mem.Allocator;
 const Key = sdl.Scancode;
 
 pub const Input = struct {
+    const Self = @This();
+
     old_keyboard_keys: []bool,
     new_keyboard_keys: []bool,
 
@@ -12,7 +14,7 @@ pub const Input = struct {
     new_mouse_pos: [2]f32 = .{ 0, 0 },
     mouse_delta: [2]f32 = .{ 0, 0 },
 
-    pub fn init(allocator: Allocator) !Input {
+    pub fn init(allocator: Allocator) !Self {
         const len = @typeInfo(Key).@"enum".fields.len;
 
         const old_keyboard_keys = try allocator.alloc(bool, len);
@@ -26,11 +28,11 @@ pub const Input = struct {
             .new_keyboard_keys = new_keyboard_keys,
         };
     }
-    pub fn deinit(self: *Input, allocator: Allocator) void {
+    pub fn deinit(self: *Self, allocator: Allocator) void {
         allocator.free(self.old_keyboard_keys);
         allocator.free(self.new_keyboard_keys);
     }
-    pub fn step(self: *Input, event: sdl.events.Event) void {
+    pub fn step(self: *Self, event: sdl.events.Event) void {
         switch (event) {
             .key_down => |key| {
                 const index = @intFromEnum(key.scancode.?);
@@ -50,24 +52,24 @@ pub const Input = struct {
             else => {},
         }
     }
-    pub fn endStep(self: *Input) void {
+    pub fn endStep(self: *Self) void {
         @memcpy(self.old_keyboard_keys[0..], self.new_keyboard_keys[0..]);
         self.old_mouse_pos = self.new_mouse_pos;
         @memset(self.mouse_delta[0..], 0);
     }
-    pub fn keyDown(self: *Input, key: Key) bool {
+    pub fn keyDown(self: *Self, key: Key) bool {
         const index = @intFromEnum(key);
         return self.new_keyboard_keys[index];
     }
-    pub fn keyUp(self: *Input, key: Key) bool {
+    pub fn keyUp(self: *Self, key: Key) bool {
         const index = @intFromEnum(key);
         return !self.new_keyboard_keys[index];
     }
-    pub fn keyPressed(self: *Input, key: Key) bool {
+    pub fn keyPressed(self: *Self, key: Key) bool {
         const index = @intFromEnum(key);
         return self.new_keyboard_keys[index] and !self.old_keyboard_keys[index];
     }
-    pub fn keyReleased(self: *Input, key: Key) bool {
+    pub fn keyReleased(self: *Self, key: Key) bool {
         const index = @intFromEnum(key);
         return !self.new_keyboard_keys[index] and self.old_keyboard_keys[index];
     }

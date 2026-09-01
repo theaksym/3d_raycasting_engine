@@ -1,11 +1,14 @@
 const std = @import("std");
 const main = @import("main.zig");
 
-pub const Vec3f = @Vector(3, f32);
 pub const Vec2f = @Vector(2, f32);
+pub const Vec3f = @Vector(3, f32);
 
-pub const Vec3i = @Vector(3, i32);
 pub const Vec2i = @Vector(2, i32);
+pub const Vec3i = @Vector(3, i32);
+
+pub const Vec2u = @Vector(2, usize);
+pub const Vec3u = @Vector(3, usize);
 
 pub const zero_3f = Vec3f{ 0, 0, 0 };
 pub const one_3f = Vec3f{ 1, 1, 1 };
@@ -24,6 +27,13 @@ pub const backward_3i = Vec3i{ 0, 0, -1 };
 pub const forward_3i = Vec3i{ 0, 0, 1 };
 pub const down_3i = Vec3i{ 0, -1, 0 };
 pub const up_3i = Vec3i{ 0, 1, 0 };
+
+pub const zero_3u = Vec3u{ 0, 0, 0 };
+pub const one_3u = Vec3u{ 1, 1, 1 };
+pub const two_3u = Vec3u{ 2, 2, 2 };
+pub const right_3u = Vec3u{ 1, 0, 0 };
+pub const forward_3u = Vec3u{ 0, 0, 1 };
+pub const up_3u = Vec3u{ 0, 1, 0 };
 
 pub fn len(vec: Vec3f) f32 {
     const temp = vec * vec;
@@ -99,16 +109,12 @@ pub fn projectToScreen(cam: *main.Camera, pos: Vec3f, screen_width: usize, scree
     return .{ screen_x, screen_y };
 }
 
-pub fn vecToIdx(vec: Vec3i, width: usize, height: usize) usize {
-    const x: usize = @intCast(vec[0]);
-    const y: usize = @intCast(vec[1]);
-    const z: usize = @intCast(vec[2]);
-
-    return x + width * (y + height * z);
+pub fn vecToIdx(vec: Vec3u, width: usize, height: usize) usize {
+    return vec[0] + vec[1] * width + vec[2] * width * height;
 }
-pub fn idxToVec(i: usize, width: usize, height: usize) Vec3i {
+pub fn idxToVec(i: usize, width: usize, height: usize) Vec3u {
     const x = i % width;
-    const y = i / width % height;
+    const y = (i / width) % height;
     const z = i / (width * height);
 
     return .{ @intCast(x), @intCast(y), @intCast(z) };
@@ -116,8 +122,14 @@ pub fn idxToVec(i: usize, width: usize, height: usize) Vec3i {
 pub fn abs(vec: Vec3i) Vec3i {
     return @as(Vec3i, @intCast(@abs(vec)));
 }
-pub fn eq(a: Vec3i, b: Vec3i) bool {
+pub fn eq_i(a: Vec3i, b: Vec3i) bool {
     return a[0] == b[0] and a[1] == b[1] and a[2] == b[2];
+}
+pub fn eq_u(a: Vec3u, b: Vec3u) bool {
+    return a[0] == b[0] and a[1] == b[1] and a[2] == b[2];
+}
+pub fn total(vec: Vec3u) usize {
+    return vec[0] * vec[1] * vec[2];
 }
 
 // tbh still thinking because a simd vec is quite large...
