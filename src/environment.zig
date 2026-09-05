@@ -1,10 +1,12 @@
 const std = @import("std");
+const main = @import("main.zig");
 const utils = @import("utils");
 const sdl = @import("sdl");
 const vector = @import("vector.zig");
 const raycasting = @import("raycasting.zig");
 
 const Allocator = std.mem.Allocator;
+const App = main.App;
 const Buffer = utils.Buffer;
 const Vec3f = vector.Vec3f;
 const Vec2f = vector.Vec2f;
@@ -12,6 +14,8 @@ const Vec3i = vector.Vec3i;
 const Vec2i = vector.Vec2i;
 const Vec3u = vector.Vec3u;
 const Vec2u = vector.Vec2u;
+
+pub const max_brightness: u8 = 10;
 
 pub const Map = struct {
     const Self = @This();
@@ -22,6 +26,9 @@ pub const Map = struct {
 
     max_depth: usize,
 
+    dfs_stack: std.ArrayList(usize),
+    lights: std.AutoArrayHashMapUnmanaged(Vec3u, void),
+
     pub fn init(allocator: Allocator, size: usize) !Self {
         const chunk = try Chunk.init(allocator, vector.zero_3u, @splat(size));
         const blocks = try allocator.alloc(Block, std.math.pow(usize, size, 3));
@@ -29,18 +36,29 @@ pub const Map = struct {
 
         const max_depth: usize = @trunc(@sqrt(@as(f32, @floatFromInt(size))) + 1);
 
+        const dfs_stack = try std.ArrayList(usize).initCapacity(allocator, blocks.len);
+        var lights = std.AutoArrayHashMapUnmanaged(Vec3u, void).empty;
+
+        try lights.ensureTotalCapacity(allocator, blocks.len);
+
         return .{
             .size = size,
             .chunk = chunk,
             .blocks = blocks,
 
             .max_depth = max_depth,
+
+            .dfs_stack = dfs_stack,
+            .lights = lights,
         };
     }
     pub fn deinit(self: *Self, allocator: Allocator) void {
         self.chunk.deinit(allocator);
 
         allocator.free(self.blocks);
+
+        self.dfs_stack.deinit(allocator);
+        self.lights.deinit(allocator);
     }
     pub fn blockAt(self: *Self, pos: Vec3u) *Block {
         const index = vector.vecToIdx(pos, self.size, self.size);
@@ -73,6 +91,75 @@ pub const Map = struct {
 
             if (pos[2] < self.size + 1)
                 self.chunkAtDepth(.{ pos[0], pos[1], pos[2] + 1 }, i).empty = false;
+        }
+
+        const brightness = getBlockBrigthness(block.block_type);
+
+        if (brightness > 0)
+            self.lights.putAssumeCapacity(pos, {});
+    }
+    pub fn updateLighting(self: *Self) void {
+        for (self.blocks) |*block|
+            @memset(block.illumination[0..], 0);
+
+        const dirs = [6]Vec3i{
+            vector.right_3i,
+            vector.left_3i,
+            vector.forward_3i,
+            vector.backward_3i,
+            vector.up_3i,
+            vector.down_3i,
+        };
+
+        for (self.lights.keys()) |cell| {
+            self.dfs_stack.clearRetainingCapacity();
+
+            const light = self.blockAt(cell);
+
+            const brightness = getBlockBrigthness(light.block_type);
+
+            for (self.blocks) |*block|
+                @memset(block.illumination_calculated[0..], false);
+
+            for (0..6) |i| {
+                if (light.illumination[i] < brightness)
+                    light.illumination[i] = brightness;
+            }
+
+            @memset(light.illumination_calculated[0..], true);
+
+            self.dfs_stack.appendAssumeCapacity(vector.vecToIdx(cell, self.size, self.size));
+
+            while (self.dfs_stack.pop()) |index| {
+                const pos: Vec3i = @intCast(vector.idxToVec(index, self.size, self.size));
+
+                for (0..6) |i| {
+                    const dir = dirs[i];
+
+                    const new_pos = pos + dir;
+
+                    if (!self.inBounds(new_pos))
+                        continue;
+
+                    const other = self.blockAt(@intCast(new_pos));
+
+                    const dist: u8 = @intCast(vector.dist_vec3i(@intCast(cell), new_pos));
+
+                    if (dist > brightness)
+                        continue;
+
+                    const illumination = brightness - dist;
+
+                    if (other.illumination_calculated[i] or other.illumination[i] >= illumination)
+                        continue;
+
+                    other.illumination[i] = illumination;
+                    other.illumination_calculated[i] = true;
+
+                    if (other.block_type == .Empty)
+                        self.dfs_stack.appendAssumeCapacity(vector.vecToIdx(@intCast(new_pos), self.size, self.size));
+                }
+            }
         }
     }
 };
@@ -195,6 +282,7 @@ pub const BlockType = enum {
 
     Empty,
     Dirt,
+    Light,
 
     pub fn textureId(self: Self) ?usize {
         if (self == .Empty)
@@ -203,16 +291,33 @@ pub const BlockType = enum {
         return @intFromEnum(self) - 1;
     }
 };
+pub const block_brightness = [_]u8{
+    0,
+    0,
+    10,
+};
+pub fn getBlockBrigthness(block_type: BlockType) u8 {
+    return block_brightness[@intFromEnum(block_type)];
+}
 
 pub const Block = struct {
     const Self = @This();
 
     block_type: BlockType,
 
+    illumination: [6]u8 = .{0} ** 6,
+
+    illumination_calculated: [6]bool = .{false} ** 6,
+
     pub fn init(block_type: BlockType) Self {
         return .{
             .block_type = block_type,
         };
+    }
+    pub fn getSideIllumination(self: *Self, side: Side) f32 {
+        const index = @intFromEnum(side);
+        const illumination = @as(f32, @floatFromInt(self.illumination[index])) / @as(f32, @floatFromInt(max_brightness));
+        return illumination;
     }
 };
 

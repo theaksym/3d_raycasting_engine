@@ -84,7 +84,7 @@ pub const App = struct {
         const input = try Input.init(allocator);
 
         const camera = Camera.init(.{ 5.1, 5.1, 0.1 }, .{ quart_rot, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
-        const test_map = try Map.init(allocator, 16);
+        const test_map = try Map.init(allocator, 32);
         const textures = Textures.empty;
         const sprites = Sprites.empty;
 
@@ -133,11 +133,17 @@ pub const App = struct {
         self.gameLoop();
     }
     fn setupMap(self: *Self) !void {
-        // self.map.set(.{ 5, 5, 5 }, .init(.Dirt));
-
-        for (4..12) |x|
-            for (4..12) |z|
+        for (0..self.map.size) |x|
+            for (0..self.map.size) |z|
                 self.map.set(.{ @intCast(x), 5, @intCast(z) }, .init(.Dirt));
+
+        for (0..4) |x|
+            for (0..4) |y|
+                self.map.set(.{ @intCast(x * 8), 8, @intCast(y * 8) }, .init(.Light));
+
+        // self.map.set(.{ 30, 8, 30 }, .init(.Light));
+
+        self.map.updateLighting();
     }
     fn setupTextures(self: *Self, allocator: Allocator) !void {
         const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);

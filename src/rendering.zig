@@ -92,7 +92,7 @@ fn renderMapThread(app: *App, y0: usize, y1: usize, index: usize) void {
             if (raycasting.castRayOld(ray, &app.map)) |result| {
                 // if (raycasting.castRayNew(ray, &app.map)) |result| {
                 const texture = &app.textures.items[result.block.block_type.textureId().?];
-                const color = sampleBlockTexture(texture, result.tex_coord[0], result.tex_coord[1], result.world_side);
+                const color = lightColor(sampleBlockTexture(texture, result.tex_coord[0], result.tex_coord[1], result.world_side), result.block.getSideIllumination(result.world_side));
 
                 // const color = [4]u8{ 255, 0, 0, 255 };
 
