@@ -5,6 +5,7 @@ const vector = @import("vector.zig");
 const environment = @import("environment.zig");
 const raycasting = @import("raycasting.zig");
 const rendering = @import("rendering.zig");
+const noise = @import("noise.zig");
 
 const Allocator = std.mem.Allocator;
 const Key = sdl.Scancode;
@@ -83,7 +84,7 @@ pub const App = struct {
 
         const input = try Input.init(allocator);
 
-        const camera = Camera.init(.{ 5.1, 5.1, 0.1 }, .{ quart_rot, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
+        const camera = Camera.init(.{ 10.1, 10.1, 10.1 }, .{ quart_rot, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
         const test_map = try Map.init(allocator, 32);
         const textures = Textures.empty;
         const sprites = Sprites.empty;
@@ -127,39 +128,51 @@ pub const App = struct {
         sdl.shutdown();
     }
     pub fn start(self: *Self, allocator: Allocator) !void {
+        // _ = self;
+        // _ = allocator;
+
         try self.setupMap();
         try self.setupTextures(allocator);
         try self.setupSprites(allocator);
+
         self.gameLoop();
     }
     fn setupMap(self: *Self) !void {
-        for (0..self.map.size) |x|
-            for (0..self.map.size) |z|
-                self.map.set(.{ @intCast(x), 5, @intCast(z) }, .init(.Dirt));
+        for (0..self.map.size) |x| {
+            for (0..self.map.size) |z| {
+                const result = noise.noise(.{
+                    @as(f32, @floatFromInt(x)) * environment.world_gen_scale,
+                    0,
+                    @as(f32, @floatFromInt(z)) * environment.world_gen_scale,
+                });
 
-        for (0..4) |x|
-            for (0..4) |y|
-                self.map.set(.{ @intCast(x * 8), 8, @intCast(y * 8) }, .init(.Light));
+                std.debug.print("{}\n", .{result});
 
-        // self.map.set(.{ 30, 8, 30 }, .init(.Light));
+                const height = std.math.clamp(@as(usize, @trunc(@abs(result * 10))), 0, self.map.size - 1);
+
+                for (0..height + 1) |y|
+                    self.map.set(.{ x, y, z }, .init(.Dirt));
+
+                if (@mod(x, 8) == 0 and @mod(z, 8) == 0 and height < self.map.size - 5)
+                    self.map.set(.{ x, height + 4, z }, .init(.Light));
+            }
+        }
 
         self.map.updateLighting();
     }
     fn setupTextures(self: *Self, allocator: Allocator) !void {
-        const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);
         const baltazar = try loadTexture("assets/baltazar.png", allocator);
-        const untitled = try loadTexture("assets/Untitled.png", allocator);
+        const dirt = try loadTexture("assets/grass_spritesheet.png", allocator);
+        const white = try loadTexture("assets/white.png", allocator);
 
-        try self.textures.append(allocator, dirt);
         try self.textures.append(allocator, baltazar);
-        try self.textures.append(allocator, untitled);
+        try self.textures.append(allocator, dirt);
+        try self.textures.append(allocator, white);
     }
     fn setupSprites(self: *Self, allocator: Allocator) !void {
-        const a = Sprite.init(.{ 5.5, 2, 0.5 }, 200, 200, 1);
-        const b = Sprite.init(.{ 5.5, 3.5, 0.5 }, 400, 120, 2);
+        const a = Sprite.init(.{ 16, 16, 16 }, 200, 200, 0);
 
         try self.sprites.append(allocator, a);
-        try self.sprites.append(allocator, b);
     }
     fn gameLoop(self: *Self) void {
         while (self.running) {
@@ -176,9 +189,8 @@ pub const App = struct {
             rendering.render(self) catch
                 std.debug.print("cant render!!!!!!!\n", .{});
 
-            if (self.input.keyDown(.escape)) {
+            if (self.input.keyDown(.escape))
                 self.running = false;
-            }
 
             self.input.endStep();
         }

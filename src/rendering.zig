@@ -54,14 +54,12 @@ fn renderMap(app: *App) !void {
         var done: u8 = 0;
 
         for (app.render_threads) |value| {
-            if (value) {
+            if (value)
                 done += 1;
-            }
         }
 
-        if (done == core_count) {
+        if (done == core_count)
             break;
-        }
     }
 }
 fn renderMapThread(app: *App, y0: usize, y1: usize, index: usize) void {
@@ -82,19 +80,12 @@ fn renderMapThread(app: *App, y0: usize, y1: usize, index: usize) void {
             const target = app.camera.pos + app.camera.right * plane_x + app.camera.up * plane_y + app.camera.forward;
 
             const dir = vector.normalize(target - app.camera.pos);
-            // const dir = target - app.camera.pos;
 
             const ray = raycasting.RayData.init(app.camera.pos, dir, 64.0);
 
-            // old: 34fps
-            // new: 27fps
-
             if (raycasting.castRayOld(ray, &app.map)) |result| {
-                // if (raycasting.castRayNew(ray, &app.map)) |result| {
                 const texture = &app.textures.items[result.block.block_type.textureId().?];
                 const color = lightColor(sampleBlockTexture(texture, result.tex_coord[0], result.tex_coord[1], result.world_side), result.block.getSideIllumination(result.world_side));
-
-                // const color = [4]u8{ 255, 0, 0, 255 };
 
                 app.render_buffer.setColor(screen_x, screen_y, color);
 
@@ -173,7 +164,7 @@ fn renderSprites(app: *App) !void {
         const height = app.render_buffer.height;
 
         const pos_diff = sprite.pos - app.camera.pos;
-        const dot = vector.dot(app.camera.forward, pos_diff);
+        const dot = vector.dot_3f(app.camera.forward, pos_diff);
 
         if (dot < 0.1)
             continue;

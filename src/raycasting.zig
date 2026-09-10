@@ -273,12 +273,6 @@ pub fn castRayNew(data: RayData, map: *Map) ?RayResult {
             }
         }
 
-        // i failed.
-        // wanted to have this done before september 1st
-        // i have no idea how to do this properly
-        // it's either recursion hell, floating point precision problems or incorrect cell coords
-        // gonna drop this for now as i want to have basic lighting.
-
         if (dist_3d[0] < dist_3d[1]) {
             if (dist_3d[0] < dist_3d[2]) {
                 dist_3d[0] += step[0] * inner_size_f[0];

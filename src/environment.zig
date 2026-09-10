@@ -16,6 +16,7 @@ const Vec3u = vector.Vec3u;
 const Vec2u = vector.Vec2u;
 
 pub const max_brightness: u8 = 10;
+pub const world_gen_scale: f32 = 0.08;
 
 pub const Map = struct {
     const Self = @This();
@@ -77,8 +78,8 @@ pub const Map = struct {
             pos[1] >= 0 and pos[1] < self.size and
             pos[2] >= 0 and pos[2] < self.size;
     }
-    pub fn set(self: *Self, pos: Vec3u, block: Block) void {
-        self.blockAt(pos).* = block;
+    pub fn set(self: *Self, pos: Vec3u, new_block: Block) void {
+        self.blockAt(pos).* = new_block;
 
         for (0..self.max_depth) |i| {
             self.chunkAtDepth(pos, i).empty = false;
@@ -93,7 +94,9 @@ pub const Map = struct {
                 self.chunkAtDepth(.{ pos[0], pos[1], pos[2] + 1 }, i).empty = false;
         }
 
-        const brightness = getBlockBrigthness(block.block_type);
+        _ = self.lights.orderedRemove(pos);
+
+        const brightness = getBlockBrigthness(new_block.block_type);
 
         if (brightness > 0)
             self.lights.putAssumeCapacity(pos, {});
@@ -134,6 +137,9 @@ pub const Map = struct {
                 const pos: Vec3i = @intCast(vector.idxToVec(index, self.size, self.size));
 
                 for (0..6) |i| {
+                    if (self.dfs_stack.items.len >= self.dfs_stack.capacity)
+                        return;
+
                     const dir = dirs[i];
 
                     const new_pos = pos + dir;
@@ -143,7 +149,7 @@ pub const Map = struct {
 
                     const other = self.blockAt(@intCast(new_pos));
 
-                    const dist: u8 = @intCast(vector.dist_vec3i(@intCast(cell), new_pos));
+                    const dist: u8 = @intCast(vector.dist_3i(@intCast(cell), new_pos));
 
                     if (dist > brightness)
                         continue;
@@ -180,11 +186,11 @@ pub const Chunk = struct {
         const children = try allocator.alloc(Self, 8);
 
         const size = end - start;
-        const single = vector.eq_u(size, vector.one_3u);
+        const leaf = vector.eq_u(size, vector.one_3u);
 
         const max_depth: usize = @trunc(@sqrt(@as(f32, @floatFromInt(size[0]))) + 1);
 
-        if (!single) {
+        if (!leaf) {
             for (0..8) |i| {
                 const pos = vector.idxToVec(i, 2, 2);
 
@@ -202,7 +208,7 @@ pub const Chunk = struct {
             .end = end,
 
             .children = children,
-            .leaf = single,
+            .leaf = leaf,
 
             .max_depth = max_depth,
         };
@@ -288,7 +294,7 @@ pub const BlockType = enum {
         if (self == .Empty)
             return null;
 
-        return @intFromEnum(self) - 1;
+        return @intFromEnum(self);
     }
 };
 pub const block_brightness = [_]u8{

@@ -43,7 +43,7 @@ pub fn lenSqrt(vec: Vec3f) f32 {
     const temp = vec * vec;
     return temp[0] + temp[1] + temp[2];
 }
-pub fn dist_vec3i(a: Vec3i, b: Vec3i) usize {
+pub fn dist_3i(a: Vec3i, b: Vec3i) usize {
     return @intCast(@abs(a[0] - b[0]) + @abs(a[1] - b[1]) + @abs(a[2] - b[2]));
 }
 pub fn normalize(vec: Vec3f) Vec3f {
@@ -63,11 +63,14 @@ pub fn rotToDir(rot: Vec2f) Vec3f {
     const perc = 1 - @abs(y_sin);
     return normalize(.{ x_cos * perc, y_sin, x_sin * perc });
 }
-pub fn dot(a: Vec3f, b: Vec3f) f32 {
+pub fn dot_2f(a: Vec2f, b: Vec2f) f32 {
+    return a[0] * b[0] + a[1] * b[1];
+}
+pub fn dot_3f(a: Vec3f, b: Vec3f) f32 {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 pub fn angle(a: Vec3f, b: Vec3f) f32 {
-    const product = dot(a, b);
+    const product = dot_3f(a, b);
 
     const a_len = len(a);
     const b_len = len(b);
@@ -82,17 +85,14 @@ pub fn cross(a: Vec3f, b: Vec3f) Vec3f {
         a[0] * b[1] - a[1] * b[0],
     };
 }
-pub fn lerp(a: Vec3f, b: Vec3f, t: f32) Vec3f {
-    return a - t * (b - a);
-}
-pub fn lerpVec(a: Vec3f, b: Vec3f, t: Vec3f) Vec3f {
-    return a - t * (b - a);
+pub fn lerp(a: f32, b: f32, t: f32) f32 {
+    return a + t * (b - a);
 }
 pub fn projectToScreen(cam: *main.Camera, pos: Vec3f, screen_width: usize, screen_height: usize) Vec2i {
     const pos_diff = pos - cam.pos;
-    const dot_x = dot(cam.right, pos_diff);
-    const dot_y = dot(cam.up, pos_diff);
-    const dot_z = dot(cam.forward, pos_diff);
+    const dot_x = dot_3f(cam.right, pos_diff);
+    const dot_y = dot_3f(cam.up, pos_diff);
+    const dot_z = dot_3f(cam.forward, pos_diff);
 
     const plane_width = @tan(cam.fov[0] / 2);
     const plane_height = @tan(cam.fov[1] / 2);
@@ -131,7 +131,6 @@ pub fn eq_u(a: Vec3u, b: Vec3u) bool {
 pub fn total(vec: Vec3u) usize {
     return vec[0] * vec[1] * vec[2];
 }
-
 // tbh still thinking because a simd vec is quite large...
 // i could use [3]f32 when i dont need math operations
 // but i dont know how to name it
