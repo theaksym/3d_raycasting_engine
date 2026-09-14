@@ -7,7 +7,8 @@
             .hash = "sdl3-0.2.2-NmT1Q-2jKQBa4uSXUwuVwdmXpXe-eYwim7Wkyx531v6O",
         },
         .pixel_utils = .{
-            .url = "git+https://github.com/theaksym/pixel_utils?ref=main#5829302d599fc238caa85cb4860115352a5b7385",
+            // .url = "git+https://github.com/theaksym/pixel_utils?ref=main#5829302d599fc238caa85cb4860115352a5b7385",
+            .url = "git+https://github.com/makstempnick/pixel_utils?ref=main",
             .hash = "pixel_utils-0.0.1-89t-odIfAAB3TM_DjUOdtHGLrRUS73bi-8KGlO9VlQYS",
         },
     },

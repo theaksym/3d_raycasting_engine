@@ -84,8 +84,8 @@ pub const App = struct {
 
         const input = try Input.init(allocator);
 
-        const camera = Camera.init(.{ 10.1, 10.1, 10.1 }, .{ quart_rot, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
-        const test_map = try Map.init(allocator, 32);
+        const camera = Camera.init(.{ 0.1, -3.1, 17.1 }, .{ quart_rot, half_rot }, 1, 2.5, .{ full_rot / 4.5, full_rot / 4.5 }, vector.zero_3f);
+        const map = try Map.init(allocator, .{ -16, -16, -16 }, 32, 0);
         const textures = Textures.empty;
         const sprites = Sprites.empty;
 
@@ -101,7 +101,7 @@ pub const App = struct {
             .input = input,
 
             .camera = camera,
-            .map = test_map,
+            .map = map,
             .textures = textures,
             .sprites = sprites,
         };
@@ -138,25 +138,19 @@ pub const App = struct {
         self.gameLoop();
     }
     fn setupMap(self: *Self) !void {
-        for (0..self.map.size) |x| {
-            for (0..self.map.size) |z| {
-                const result = noise.noise(.{
-                    @as(f32, @floatFromInt(x)) * environment.world_gen_scale,
-                    0,
-                    @as(f32, @floatFromInt(z)) * environment.world_gen_scale,
-                });
+        self.map.updatePos(@trunc(self.camera.pos));
 
-                std.debug.print("{}\n", .{result});
-
-                const height = std.math.clamp(@as(usize, @trunc(@abs(result * 10))), 0, self.map.size - 1);
-
-                for (0..height + 1) |y|
-                    self.map.set(.{ x, y, z }, .init(.Dirt));
-
-                if (@mod(x, 8) == 0 and @mod(z, 8) == 0 and height < self.map.size - 5)
-                    self.map.set(.{ x, height + 4, z }, .init(.Light));
+        for (0..self.map.chunk.size) |x| {
+            for (0..self.map.chunk.size) |y| {
+                for (0..self.map.chunk.size) |z| {
+                    const pos = self.map.chunk.pos + Vec3i{ @intCast(x), @intCast(y), @intCast(z) };
+                    self.map.generateBlock(pos);
+                }
             }
         }
+
+        // for (self.map.blocks) |*block|
+        //     @memset(block.illumination[0..], environment.max_brightness);
 
         self.map.updateLighting();
     }
@@ -182,6 +176,8 @@ pub const App = struct {
 
             self.handleEvents() catch
                 std.debug.print("cant handle events!!!!!!!\n", .{});
+
+            self.map.updatePos(@trunc(self.camera.pos));
 
             self.camera.rotate(&self.input, self.dt);
             self.camera.move(&self.input, self.dt);

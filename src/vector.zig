@@ -21,6 +21,7 @@ pub const up_3f = Vec3f{ 0, 1, 0 };
 
 pub const zero_3i = Vec3i{ 0, 0, 0 };
 pub const one_3i = Vec3i{ 1, 1, 1 };
+pub const two_3i = Vec3i{ 2, 2, 2 };
 pub const left_3i = Vec3i{ -1, 0, 0 };
 pub const right_3i = Vec3i{ 1, 0, 0 };
 pub const backward_3i = Vec3i{ 0, 0, -1 };
@@ -131,8 +132,3 @@ pub fn eq_u(a: Vec3u, b: Vec3u) bool {
 pub fn total(vec: Vec3u) usize {
     return vec[0] * vec[1] * vec[2];
 }
-// tbh still thinking because a simd vec is quite large...
-// i could use [3]f32 when i dont need math operations
-// but i dont know how to name it
-// so ig i'll just stick to simd because i like doing a + b
-// then i can do something with the array
